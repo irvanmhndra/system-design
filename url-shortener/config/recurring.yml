@@ -1,0 +1,10 @@
+default: &default
+  flush_clicks:
+    class: FlushClicksJob
+    schedule: every minute
+
+development:
+  <<: *default
+
+production:
+  <<: *default

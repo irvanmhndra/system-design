@@ -1,0 +1,28 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "Redirect",
+      "warning_code": 18,
+      "fingerprint": "df67254d6b58b29023c77c1d057e4923d913394c9dedb771f5f0e6b668c44b21",
+      "check_name": "Redirect",
+      "message": "Possible unprotected redirect",
+      "file": "app/controllers/redirects_controller.rb",
+      "line": 9,
+      "link": "https://brakemanscanner.org/docs/warning_types/redirect/",
+      "code": "redirect_to(Links::Resolve.call(params[:code]), :status => :found, :allow_other_host => true)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "RedirectsController",
+        "method": "show"
+      },
+      "user_input": "params[:code]",
+      "confidence": "Weak",
+      "cwe_id": [
+        601
+      ],
+      "note": "Redirecting to other hosts IS the product. Mitigated at creation: Link validates http(s) URLs only and refuses private/internal hosts."
+    }
+  ],
+  "brakeman_version": "8"
+}
