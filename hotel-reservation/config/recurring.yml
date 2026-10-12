@@ -1,0 +1,13 @@
+default: &default
+  expire_reservations:
+    class: ExpireReservationsJob
+    schedule: every minute
+  open_inventory:
+    class: OpenInventoryJob
+    schedule: every day at 1am
+
+development:
+  <<: *default
+
+production:
+  <<: *default

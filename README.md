@@ -8,6 +8,8 @@ data model → deep dives → scaling) and points at the file that implements it
 |---|---|---|---|
 | [`url-shortener/`](url-shortener/README.md) | "Design bit.ly" | base62 codes + unique index, cache-aside with negative caching, 302 vs 301, write-behind click counters, rate limiting | 8094 |
 | [`twitter/`](twitter/README.md) | "Design Twitter's home timeline" | fan-out on write vs read (hybrid for celebrities), Redis timelines, Snowflake ids, keyset pagination, lazy deletion | 8095 |
+| [`hotel-reservation/`](hotel-reservation/README.md) | "Design a hotel reservation system" *(asked at Employment Hero)* | inventory per night, atomic conditional UPDATE (no overbooking, race-tested), idempotent booking, expiring holds | 8096 |
+| [`logging-service/`](logging-service/README.md) | "Design a logging service for microservices" *(asked at Employment Hero)* | 202 + buffer, Redis Streams consumer groups (at-least-once), batch inserts, daily partitions + DROP retention, backpressure, full-text + trace search | 8097 |
 
 The ride-hailing / food-delivery / payments answers live in
 [`../gojek`](../gojek/README.md) (with notes on every topic in `../gojek/notes`).
@@ -22,7 +24,14 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`).
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`). hotel-reservation needs only Postgres.
+
+## Asked at Employment Hero (Glassdoor/Dataford reports)
+
+URL shortener ("Bitly") → `url-shortener/`, hotel reservation → `hotel-reservation/`,
+logging service for microservices → `logging-service/`, ride-hailing → `../gojek`.
+Coding rounds: "implement a file search" and "ASCII pattern generator (OOP)" →
+`../gojek/practice/ruby` problems 13 and 14.
 
 ## The 5 most common questions, and where to practise them
 

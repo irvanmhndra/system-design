@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: bundler
-    directories: [ "/url-shortener", "/twitter" ]
+    directories: [ "/url-shortener", "/twitter", "/hotel-reservation", "/logging-service" ]
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions

@@ -1,0 +1,13 @@
+default: &default
+  flush_logs:
+    class: FlushLogsJob
+    schedule: every 5 seconds
+  maintain_partitions:
+    class: MaintainPartitionsJob
+    schedule: every hour
+
+development:
+  <<: *default
+
+production:
+  <<: *default
