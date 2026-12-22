@@ -1,0 +1,3 @@
+#!/usr/bin/env ruby
+# The Sidekiq worker process: expires orders and settles payments. See config/schedule.yml.
+exec "bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml", *ARGV

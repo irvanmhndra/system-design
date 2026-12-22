@@ -1,0 +1,7 @@
+# sidekiq-cron
+expire_orders: # give back the seats of people who didn't pay in time
+  cron: "* * * * *"
+  class: ExpireOrdersJob
+settle_payments: # payments we never got an answer to
+  cron: "* * * * *"
+  class: SettlePaymentsJob
