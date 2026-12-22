@@ -1,0 +1,7 @@
+# bin/jobs (bundle exec sidekiq -C config/sidekiq.yml)
+:concurrency: 5
+# Weighted: default is checked 3x as often as low, so a pile of rank
+# rebalances can never starve notifications.
+:queues:
+  - [default, 3]
+  - [low, 1]

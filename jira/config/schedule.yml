@@ -1,0 +1,7 @@
+# sidekiq-cron. The safety net for the outbox: Events.record already triggers a
+# relay right after each commit; this run catches anything that was missed
+# (Redis down, the process died between COMMIT and the push).
+outbox_relay:
+  cron: "*/10 * * * * *" # every 10 seconds
+  class: OutboxRelayJob
+  queue: default

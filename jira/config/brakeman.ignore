@@ -1,0 +1,27 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "SQL Injection",
+      "warning_code": 0,
+      "fingerprint": "fe998b2530dfe63ca8ccacea2dbc44b8e3e2280a70fee08491349546f6e6f222",
+      "check_name": "SQL",
+      "message": "Possible SQL injection",
+      "file": "app/services/search.rb",
+      "line": 61,
+      "code": "scope.where(\"(#{column}, issues.id) #{(\"<\" or \">\")} (?, ?)\", value, id)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "Search",
+        "method": "after_cursor"
+      },
+      "user_input": "column",
+      "confidence": "Weak",
+      "cwe_id": [
+        89
+      ],
+      "note": "column comes from the Jql::Compiler::SORTS allow-list, the comparison is one of two constants, values are bound"
+    }
+  ],
+  "brakeman_version": "8.1.0"
+}

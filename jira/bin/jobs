@@ -1,0 +1,3 @@
+#!/usr/bin/env ruby
+# The Sidekiq worker process: runs the jobs, and the cron that runs the outbox relay.
+exec "bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml", *ARGV
