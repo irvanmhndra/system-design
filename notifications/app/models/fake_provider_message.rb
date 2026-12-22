@@ -1,0 +1,2 @@
+class FakeProviderMessage < ApplicationRecord
+end
