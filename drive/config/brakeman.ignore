@@ -1,0 +1,28 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "64f98de9cc146bb757a0d84c80c3203712e27b55a6163f7bd4899a2881c947cb",
+      "check_name": "SendFile",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/objects_controller.rb",
+      "line": 16,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(ObjectStore.path(ObjectStore.verify(params[:token], ((action_name == \"show\") ? (\"get\") : (\"put\")))[\"key\"]), :type => \"application/octet-stream\")",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "ObjectsController",
+        "method": "show"
+      },
+      "user_input": "params[:token]",
+      "confidence": "Weak",
+      "cwe_id": [
+        22
+      ],
+      "note": "The key comes out of a token this app signed itself (ObjectStore.verify); clients cannot choose it."
+    }
+  ],
+  "brakeman_version": "8.1.1"
+}

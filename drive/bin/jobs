@@ -1,0 +1,3 @@
+#!/usr/bin/env ruby
+# The Sidekiq worker process: the housekeeping cron jobs in config/schedule.yml.
+exec "bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml", *ARGV

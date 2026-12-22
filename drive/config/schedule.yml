@@ -1,0 +1,14 @@
+# sidekiq-cron. Every job is safe to run twice, and safe to run while users are
+# uploading.
+expire_uploads:
+  cron: "*/10 * * * *" # abandoned uploads: drop the session and its staged chunks
+  class: ExpireUploadsJob
+  queue: low
+purge_trash:
+  cron: "0 3 * * *" # items that have been in the trash for 30 days
+  class: PurgeTrashJob
+  queue: low
+collect_garbage:
+  cron: "30 * * * *" # chunks that no version uses any more
+  class: CollectGarbageJob
+  queue: low
