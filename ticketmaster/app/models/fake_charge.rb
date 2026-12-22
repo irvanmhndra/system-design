@@ -1,0 +1,2 @@
+class FakeCharge < ApplicationRecord
+end
