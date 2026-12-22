@@ -1,0 +1,201 @@
+# Web crawler ("Design a web crawler")
+
+Fetch a page, follow its links, repeat: twenty lines of code. The real web makes it hard. Pages that never end, sites
+that fall over when you're too fast, the same article under fifty addresses, and links that point into your own network.
+
+## 1. Requirements
+
+- Start from a few pages, follow links, keep the text, search it.
+- **Be polite**: obey `robots.txt`, one request at a time per site, with a pause between them.
+- Fetch every page once, however its address is written. Notice copies.
+- Don't get stuck in endless sites.
+- Come back: often to pages that change, rarely to those that don't.
+- Run for weeks: stop, crash and restart without losing anything.
+
+Out of scope: running JavaScript (you'd need a real browser per page), images, PDFs.
+
+## 2. Estimates
+
+1 billion pages a month:
+
+| | |
+|---|---|
+| Fetches | 1 billion / 30 days ≈ **400/s** |
+| Traffic | 400/s × 100 KB = 40 MB/s |
+| Text kept | 1 billion × 10 KB = 10 TB a month |
+| Fetches running at once | 400/s × 1 s each = 400, almost always waiting |
+| At 1 request/s per site | you need **at least 400 different sites** in progress all the time |
+
+The last line is the one people miss. You can't crawl faster by adding workers: politeness is the limit. So the queue
+has to be organized **by site**, not by page.
+
+## 3. High-level design
+
+```mermaid
+flowchart LR
+    seeds["Seeds"]
+    pg[("PostgreSQL<br/>hosts, urls (the frontier),<br/>pages, links")]
+    subgraph worker["bin/crawl, many threads"]
+        claim["Claim a host"]
+        robots["robots.txt?"]
+        get["Fetch<br/>with limits"]
+        parse["Text and links"]
+        dup["Seen this text?"]
+    end
+    web["The web"]
+    search["Search API"]
+
+    seeds --> pg
+    pg --> claim --> robots --> get --> parse --> dup
+    get <--> web
+    dup -- "page, new URLs,<br/>when to come back" --> pg
+    pg --> search
+```
+
+There's no Redis and no Sidekiq: the frontier table is the queue, and `bin/crawl` works through it.
+
+### The life of a URL
+
+```mermaid
+stateDiagram-v2
+    [*] --> new
+    new --> fetched: 200
+    fetched --> fetched: again after 1 hour to 30 days
+    new --> redirected: the target is a new URL
+    new --> skipped: robots.txt, not HTML, private address
+    new --> gone: 404
+    fetched --> gone: 404
+    new --> failed: 3 errors
+```
+
+## 4. API
+
+The contract is [`docs/openapi.yaml`](docs/openapi.yaml); with the server running, open <http://localhost:8108/docs>.
+
+| | |
+|---|---|
+| `POST /v1/seeds` | A page to start from |
+| `GET /v1/stats` | How far it is |
+| `GET /v1/search?q=` | Find pages |
+| `GET /v1/pages/:id` | One page |
+
+## 5. Data model: [`create_crawler_tables.rb`](db/migrate/20261222000001_create_crawler_tables.rb)
+
+```mermaid
+erDiagram
+    hosts ||--o{ urls : ""
+    urls ||--o| pages : "has text"
+    urls ||--o{ links : "from"
+    urls ||--o{ links : "to"
+    pages |o--o{ pages : "duplicate_of"
+    hosts {
+        text origin
+        timestamp next_fetch_at "polite, and a lease"
+        float delay
+        text robots
+    }
+    urls {
+        text url_hash "unique"
+        int depth
+        text status
+        timestamp due_at "NULL = never"
+        int interval_seconds
+        text etag
+    }
+    pages {
+        text text_hash "exact copy"
+        bigint simhash "near copy"
+        int_array bands "to find near ones"
+    }
+```
+
+## 6. Deep dives
+
+### 6.1 Politeness: [`frontier.rb`](app/services/frontier.rb)
+
+Workers don't pick a URL, they pick a **host** whose `next_fetch_at` has passed, and then its best URL. Claiming moves
+`next_fetch_at` a minute ahead. That one column does three jobs:
+
+1. nobody else gets this host while you're fetching (**one request at a time**);
+2. afterwards it's set to "now + pause" (**the pause**);
+3. if you crash, the minute runs out and the host is free again (**a lease**).
+
+A slow answer means a struggling server, so the pause is at least 10 times the time the answer took.
+
+### 6.2 Which URL first?
+
+Fewest clicks from a seed (`depth`). That's breadth-first: front pages and what they link to, before page 847 of an
+archive. Google also uses how many sites link there, and how often a page changes.
+
+### 6.3 One page, one address: [`normalize_url.rb`](app/services/normalize_url.rb)
+
+`HTTP://A.com:80/x/../b?utm_source=mail#top` and `http://a.com/b` are the same. Clean first, then hash, then let a
+**unique index** decide. At billions of URLs people put a Bloom filter in front: "definitely new" without asking the database.
+
+### 6.4 Copies: [`simhash.rb`](app/services/simhash.rb)
+
+Exact copies share a SHA-256. Near copies (a print version, another date at the bottom) need a hash where similar texts
+get similar values: a **simhash**. Up to 3 of 64 bits different = a copy.
+
+How do you find those among a billion without comparing them all? Cut the 64 bits into 4 pieces. 3 differences can't
+touch all 4 pieces, so **at least one piece is identical**, and an index can find that.
+
+Short texts are the weak spot: one changed word moves many bits. Under 50 words we only trust exact copies, and at a few
+hundred words some near copies still get through. That's the safe side to be wrong on.
+
+### 6.5 Traps
+
+A calendar has a next month forever. Four things end it: links of a copy aren't followed (an empty calendar looks like
+the one before), a maximum depth, a maximum per site, and a maximum URL length.
+
+### 6.6 Don't fetch your own network: [`safe_address.rb`](app/services/safe_address.rb)
+
+Someone puts a link to `http://169.254.169.254/` on their page. From your server, that's the cloud's password service.
+This attack is called **SSRF**. So we look up the name, refuse private addresses, and connect to **the address we
+checked**. Letting the HTTP library look it up again would allow a second, different answer (DNS rebinding).
+
+[`http.rb`](app/services/http.rb) limits the rest: 20 seconds in total (not per read: a server can send one byte every
+9 seconds), and 2 MB counted **after** decompression.
+
+### 6.7 Coming back: `Visit#visit_again`
+
+Changed since last time: come back in half the time. Not changed: in twice the time. Between 1 hour and 30 days, every
+page finds its own rhythm. `If-None-Match` lets the server answer "304, same as before" without sending the page.
+
+### 6.8 Errors belong to a page or to a site
+
+HTTP 500 on one page: try that page again later. No connection at all: pause the **whole site** (1, 2, 4… minutes).
+Otherwise 1,000 URLs of a dead site each wait for their own timeout.
+
+## 7. A bug worth knowing about
+
+The first demo run called the front page of `mirror` a copy of `news`, with completely different text. Both had 20
+links with the text "link", and those repeated words outvoted the article in the simhash. Real sites have the same
+thing: a menu and a footer on every page. Now every 3-word piece counts once.
+
+The specs didn't find this. Crawling something that looked like a website did.
+
+## 8. Scaling further
+
+1. **Split the hosts over machines** (hash of the host). Each has its own frontier, and politeness needs no coordination.
+2. **Page text to object storage**, Postgres keeps the address.
+3. **Idle hosts out of the way**: the claim checks every free host for due URLs. With millions of hosts, keep "the
+   first due URL" on the host row.
+4. **A DNS cache**: at 400/s, lookups become the slowest part.
+5. **A real search index** (Elasticsearch), and PageRank instead of counting linking sites.
+
+## 9. Run
+
+Needs Postgres. No Redis.
+
+```bash
+bin/setup --skip-server
+bin/rails server          # :8108, also serves three fake websites
+bin/crawl 10              # second terminal: 10 threads
+bin/rails demo:crawl      # third: crawls the fake sites and reports
+bundle exec rspec
+```
+
+The fake sites have a trap, copies, a broken page, a redirect, a forbidden folder and links into the private network
+([`fake_sites_controller.rb`](app/controllers/fake_sites_controller.rb)). To crawl a real site, `POST` it to `/v1/seeds`,
+and pick one you're allowed to crawl.
