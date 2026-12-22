@@ -654,7 +654,7 @@ flowchart LR
 
 ## Run
 
-Needs Postgres, Redis and Ruby 3.4.8. Redis database 7 (tests use 8); set
+Needs Postgres, Redis and Ruby 3.4.13. Redis database 7 (tests use 8); set
 `REDIS_URL` to change it.
 
 ```bash

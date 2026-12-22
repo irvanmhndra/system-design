@@ -22,7 +22,7 @@ The ride-hailing / food-delivery / payments answers live in
 
 ## Run
 
-Needs Postgres, Redis, Ruby 3.4.8.
+Needs Postgres, Redis, Ruby 3.4.13.
 
 ```bash
 cd url-shortener && bin/setup --skip-server && bin/rails server   # :8094 (also runs Solid Queue)

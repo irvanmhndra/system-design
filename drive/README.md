@@ -356,7 +356,7 @@ Always in the order drive → upload → chunks → users.
 
 ## Run
 
-Needs Postgres and Ruby 3.4.8. Redis only for the housekeeping jobs.
+Needs Postgres and Ruby 3.4.13. Redis only for the housekeeping jobs.
 
 ```bash
 bin/setup --skip-server && bin/rails db:seed
