@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; background: #fafafa; }
+    header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
+    h1 { font-size: 1.4rem; margin: 0; flex: 1; }
+    textarea { width: 100%; height: 55vh; box-sizing: border-box; margin: 1rem 0; padding: 1rem; font: inherit; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+    #status, #people { color: #666; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Loading…</h1>
+    <label><input type="checkbox" id="offline"> Offline</label>
+    <span id="status"></span>
+  </header>
+  <textarea id="text" aria-label="Document" spellcheck="false" disabled></textarea>
+  <div id="people"></div>
+
+  <script type="module">
+    // Development page: /?user=ana&doc=1. Open it twice, as two people.
+    import { Connection } from "./client.js";
+    import { chars, diff, movePosition } from "./ot.js";
+
+    const $ = (id) => document.getElementById(id);
+    const query = new URLSearchParams(location.search);
+    const user = query.get("user") || "ana";
+    const text = $("text");
+    const people = new Map(); // client id -> { name, position }
+
+    const login = await fetch(`/dev/token/${encodeURIComponent(user)}`);
+    if (!login.ok) {
+      $("title").textContent = `No user "${user}" (run bin/rails db:seed)`;
+      throw new Error("not logged in");
+    }
+    const { token } = await login.json();
+
+    // The textarea counts UTF-16 units, operations count code points.
+    const toPoints = (units) => chars(text.value.slice(0, units)).length;
+    const toUnits = (points) => chars(text.value).slice(0, points).join("").length;
+
+    const showPeople = () => {
+      const list = [...people.values()].map(({ name, position }) => `${name} (line ${chars(text.value).slice(0, position).join("").split("\n").length})`);
+      $("people").textContent = list.length ? `Also here: ${list.join(", ")}` : "Nobody else is here";
+    };
+
+    const clientId = crypto.randomUUID();
+    const connection = new Connection({
+      baseUrl: location.origin, token, clientId, documentId: Number(query.get("doc") || 1),
+      onChange(ops) {
+        const [start, end] = [text.selectionStart, text.selectionEnd].map((units) => movePosition(toPoints(units), ops));
+        text.value = connection.client.content;
+        text.setSelectionRange(toUnits(start), toUnits(end));
+        for (const person of people.values()) person.position = movePosition(person.position, ops);
+        showPeople();
+      },
+      onMessage(message) {
+        if (message.type === "access_removed") {
+          text.disabled = true;
+          $("status").textContent = "You no longer have access";
+          connection.close();
+        } else if (message.client_id !== clientId) {
+          if (message.type === "left") people.delete(message.client_id);
+          else people.set(message.client_id, { name: message.name, position: message.position });
+          showPeople();
+        }
+      },
+      onStatus(error) {
+        if (error) text.disabled = true;
+        $("status").textContent = error ? `${error.message}. Reload the page` : connection.offline ? "Offline, keeping your changes here" : connection.client.saved ? `Saved, revision ${connection.client.revision}` : "Saving…";
+      },
+    });
+
+    const { content, title, role } = await connection.open();
+    $("title").textContent = title;
+    document.title = `${title} (${user})`;
+    text.value = content;
+    text.disabled = false;
+    text.readOnly = role === "viewer";
+    connection.onStatus();
+    showPeople();
+
+    text.addEventListener("input", () => connection.edit(diff(connection.client.content, text.value)));
+    document.addEventListener("selectionchange", () => {
+      if (document.activeElement === text) connection.say?.({ action: "cursor", position: toPoints(text.selectionStart), revision: connection.client.revision });
+    });
+    $("offline").addEventListener("change", ({ target }) => {
+      connection.setOffline(target.checked);
+      connection.onStatus();
+    });
+  </script>
+</body>
+</html>
