@@ -1,6 +1,6 @@
 # System design — runnable
 
-Classic system-design interview questions, built as small Rails apps you can
+Classic system-design interview questions, built as small Rails and Rust apps you can
 **read and run**. Each README walks the design (requirements → estimates → API →
 data model → deep dives → scaling) and points at the file that implements it.
 
@@ -16,6 +16,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`ticketmaster/`](ticketmaster/README.md) | "Design a ticket sale" | waiting room with a lottery, all-or-nothing seat holds with `SKIP LOCKED`, holds that expire without a job, payments with a lost answer (settle and void), cache stampede on the seat map | 8107 |
 | [`web-crawler/`](web-crawler/README.md) | "Design a web crawler" | a frontier in Postgres organized by host, politeness as a lease, robots.txt, URL normalization, near-copies with simhash, traps, SSRF protection, adaptive revisits | 8108 |
 | [`docs-collab/`](docs-collab/README.md) | "Design Google Docs" | operational transformation in Ruby and JavaScript (checked against each other), one order per document, optimistic typing, offline merge, gap detection, snapshots, live access checks; has a small editor to try | 8109 |
+| [`discord/`](discord/README.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
 
 The ride-hailing / food-delivery / payments answers live in
 [`../gojek`](../gojek/README.md) (with notes on every topic in `../gojek/notes`).
@@ -23,6 +24,9 @@ The ride-hailing / food-delivery / payments answers live in
 ## Run
 
 Needs Postgres, Redis, Ruby 3.4.13.
+
+The Rust Discord project has its own [run instructions](discord/README.md#run)
+and Docker Compose dependencies; it does not require Ruby.
 
 ```bash
 cd url-shortener && bin/setup --skip-server && bin/rails server   # :8094 (also runs Solid Queue)
