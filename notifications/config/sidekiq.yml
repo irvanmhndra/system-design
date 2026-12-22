@@ -1,0 +1,14 @@
+# bin/jobs (bundle exec sidekiq -C config/sidekiq.yml)
+#
+# Two thread pools. A login code must go out in seconds even while a campaign to
+# a million people is running and the SMS provider is slow. Weights alone don't
+# give you that: every shared thread could be stuck in a slow bulk call.
+:concurrency: 5
+:queues:
+  - [default, 5]
+  - [bulk, 1]
+:capsules:
+  critical:
+    :concurrency: 3
+    :queues:
+      - critical

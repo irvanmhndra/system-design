@@ -1,0 +1,9 @@
+# sidekiq-cron
+dispatch: # new, scheduled, retried and lost deliveries: whatever is due
+  cron: "*/5 * * * * *"
+  class: DispatchJob
+  queue: critical
+resume_campaigns: # campaigns whose worker died between two batches
+  cron: "* * * * *"
+  class: ResumeCampaignsJob
+  queue: default

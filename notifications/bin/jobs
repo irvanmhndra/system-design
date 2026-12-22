@@ -1,0 +1,3 @@
+#!/usr/bin/env ruby
+# The Sidekiq worker process: sends notifications, and dispatches what is due.
+exec "bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml", *ARGV
