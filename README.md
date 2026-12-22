@@ -13,6 +13,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`jira/`](jira/README.md) | "Design Jira / an issue tracker" | per-project issue keys, rank strings (one drag writes one row), workflow as data, optimistic concurrency, a JQL parser compiled to safe SQL, keyset search, Postgres outbox relayed to Sidekiq, tenant isolation | 8098 |
 | [`drive/`](drive/README.md) | "Design Google Drive / Dropbox" | chunked resumable uploads through presigned URLs, content-addressed dedup without leaking who has what, conflicted copies, a gap-free change journal for sync, inherited sharing, safe garbage collection | 8105 |
 | [`notifications/`](notifications/README.md) | "Design a notification system" | Postgres as the queue (leases, fencing tokens), retries with jitter, circuit breaker and provider failover, timeouts vs refusals, separate threads for urgent messages, quiet hours and caps, resumable campaigns | 8106 |
+| [`ticketmaster/`](ticketmaster/README.md) | "Design a ticket sale" | waiting room with a lottery, all-or-nothing seat holds with `SKIP LOCKED`, holds that expire without a job, payments with a lost answer (settle and void), cache stampede on the seat map | 8107 |
 
 The ride-hailing / food-delivery / payments answers live in
 [`../gojek`](../gojek/README.md) (with notes on every topic in `../gojek/notes`).
@@ -27,7 +28,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`). hotel-reservation needs only Postgres. Several apps share test database `13`, so don't run their specs at the same time.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). hotel-reservation needs only Postgres. Several apps share test database `13`, so don't run their specs at the same time.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
