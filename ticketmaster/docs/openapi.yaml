@@ -1,0 +1,307 @@
+openapi: 3.0.3
+info:
+  title: Ticketmaster API
+  version: 1.0.0
+  description: |
+    Join the line, pick seats when it's your turn, pay within 8 minutes.
+
+    - Authenticate with `Authorization: Bearer <token>`; `bin/rails 'demo:token[ana]'` prints one.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - In a seat map, each seat is `[id, number, free]`, with 1 for free.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8107
+    description: development
+tags:
+  - name: events
+  - name: queue
+  - name: orders
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+  /v1/events:
+    get:
+      tags: [events]
+      summary: "What is on sale"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Events" }
+  /v1/events/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [events]
+      summary: "One event"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/events/{id}/seats:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [events]
+      summary: "The seat map, up to a second old. A hint: only an order tells you a seat is yours"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeatMap" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/events/{event_id}/queue:
+    parameters:
+      - { name: event_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [queue]
+      summary: "Join the line. Joining again keeps your place"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Place" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+    get:
+      tags: [queue]
+      summary: "Is it my turn? Ask again after `ask_again_in` seconds"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Place" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/events/{event_id}/orders:
+    parameters:
+      - { name: event_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [orders]
+      summary: "Hold seats for 8 minutes: either `seat_ids`, or `section` and `quantity` for seats together"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seat_ids: { type: array, items: { type: integer } }
+                section: { type: string }
+                quantity: { type: integer }
+      responses:
+        "201":
+          description: "Held"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/E401" }
+        "403": { $ref: "#/components/responses/E403" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/orders:
+    get:
+      tags: [orders]
+      summary: "My last 50 orders"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Orders" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/orders/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [orders]
+      summary: "One order"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+    delete:
+      tags: [orders]
+      summary: "Give the seats back"
+      responses:
+        "204":
+          description: "Cancelled"
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+  /v1/orders/{id}/pay:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [orders]
+      summary: "Pay. Safe to repeat: you are charged once"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [card]
+              properties:
+                card: { type: string, description: "tok_visa, tok_declined, tok_timeout (charged, but no answer) or tok_lost (not charged, no answer)" }
+      responses:
+        "200":
+          description: "Paid"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "202":
+          description: "The payment company has not answered yet. Ask for the order again in a minute"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  responses:
+    E401:
+      description: "Missing or invalid token"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E403:
+      description: "not_your_turn"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "seats_taken, sold_out, order_open, order_expired, payment_running or not_open"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "The request is invalid, limit_reached or card_declined"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Event:
+      type: object
+      additionalProperties: false
+      required: [id, name, on_sale_at, max_per_user]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        on_sale_at: { type: string, format: date-time }
+        max_per_user: { type: integer }
+    Events:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+    SeatRow:
+      type: object
+      additionalProperties: false
+      required: [row, seats]
+      properties:
+        row: { type: integer }
+        seats: { type: array, items: { type: array, items: { type: integer } } }
+    Section:
+      type: object
+      additionalProperties: false
+      required: [name, price_cents, free, rows]
+      properties:
+        name: { type: string }
+        price_cents: { type: integer }
+        free: { type: integer }
+        rows: { type: array, items: { $ref: "#/components/schemas/SeatRow" } }
+    SeatMap:
+      type: object
+      additionalProperties: false
+      required: [sections, at]
+      properties:
+        sections: { type: array, items: { $ref: "#/components/schemas/Section" } }
+        at: { type: string, format: date-time }
+    Place:
+      type: object
+      additionalProperties: false
+      required: [status, place, ends_at, ask_again_in]
+      properties:
+        status: { type: string, enum: [inside, waiting] }
+        place: { type: integer, nullable: true, description: "1 is next" }
+        ends_at: { type: string, format: date-time, nullable: true, description: "Inside: when your turn is over" }
+        ask_again_in: { type: integer, nullable: true, description: "Seconds" }
+    Seat:
+      type: object
+      additionalProperties: false
+      required: [id, section, row, number, price_cents]
+      properties:
+        id: { type: integer }
+        section: { type: string }
+        row: { type: integer }
+        number: { type: integer }
+        price_cents: { type: integer }
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, event_id, status, quantity, total_cents, expires_at, paid_at, seats]
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: integer }
+        status: { type: string, enum: [pending, paying, paid, expired, cancelled] }
+        quantity: { type: integer }
+        total_cents: { type: integer }
+        expires_at: { type: string, format: date-time }
+        paid_at: { type: string, format: date-time, nullable: true }
+        seats: { type: array, items: { $ref: "#/components/schemas/Seat" } }
+    Orders:
+      type: object
+      additionalProperties: false
+      required: [orders]
+      properties:
+        orders: { type: array, items: { $ref: "#/components/schemas/Order" } }
