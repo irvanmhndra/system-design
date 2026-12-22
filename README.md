@@ -10,6 +10,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`twitter/`](twitter/README.md) | "Design Twitter's home timeline" | fan-out on write vs read (hybrid for celebrities), Redis timelines, Snowflake ids, keyset pagination, lazy deletion | 8095 |
 | [`hotel-reservation/`](hotel-reservation/README.md) | "Design a hotel reservation system" *(asked at Employment Hero)* | inventory per night, atomic conditional UPDATE (no overbooking, race-tested), idempotent booking, expiring holds | 8096 |
 | [`logging-service/`](logging-service/README.md) | "Design a logging service for microservices" *(asked at Employment Hero)* | 202 + buffer, Redis Streams consumer groups (at-least-once), batch inserts, daily partitions + DROP retention, backpressure, full-text + trace search | 8097 |
+| [`jira/`](jira/README.md) | "Design Jira / an issue tracker" | per-project issue keys, rank strings (one drag writes one row), workflow as data, optimistic concurrency, a JQL parser compiled to safe SQL, keyset search, Postgres outbox relayed to Sidekiq, tenant isolation | 8098 |
 
 The ride-hailing / food-delivery / payments answers live in
 [`../gojek`](../gojek/README.md) (with notes on every topic in `../gojek/notes`).
@@ -24,7 +25,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`). hotel-reservation needs only Postgres.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`). hotel-reservation needs only Postgres.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
