@@ -1,0 +1,1204 @@
+openapi: 3.0.3
+info:
+  title: Jira clone API
+  version: 1.0.0
+  description: |
+    Projects, issues with per-project keys (ENG-42), configurable workflows,
+    rank-ordered boards, sprints, JQL search and notifications.
+
+    - Authenticate with `Authorization: Bearer <JWT>`. In development:
+      `bin/rails 'demo:token[ana]'`.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - A project you aren't a member of, or one in another organization, returns
+      404, exactly like one that doesn't exist.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8098
+    description: development
+tags:
+  - name: projects
+  - name: issues
+  - name: boards
+  - name: sprints
+  - name: search
+  - name: notifications
+  - name: users
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200": { description: OK }
+  /v1/me:
+    get:
+      tags: [users]
+      summary: "Who the token belongs to"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/search:
+    get:
+      tags: [search]
+      summary: "Search issues with JQL (only in projects you're a member of)"
+      parameters:
+        - name: jql
+          in: query
+          description: "For example `project = ENG AND status != Done ORDER BY priority DESC`"
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: "1-100, default 50"
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: "`next_cursor` from the previous page"
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "invalid_jql, invalid_cursor or search_timeout"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects:
+    get:
+      tags: [projects]
+      summary: "Projects you're a member of"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [projects]
+      summary: "Create a project (you become its admin; it gets the default workflow)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key: { type: string }
+                name: { type: string }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "project_key_taken"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}:
+    get:
+      tags: [projects]
+      summary: "A project and its workflow"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectDetail" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/members:
+    get:
+      tags: [projects]
+      summary: "Project members"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [projects]
+      summary: "Add a member of your organization, or change a member's role (admin only)"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle]
+              properties:
+                handle: { type: string }
+                role: { type: string }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/issues:
+    post:
+      tags: [issues]
+      summary: "Create an issue. It gets the next number and goes to the bottom of the backlog."
+      description: |
+        Send an `Idempotency-Key` header to make retries safe: the same key and
+        the same body return the issue the first request created (`200`), so a
+        double click or a retry after a timeout never makes two issues. The same
+        key with a different body is a `409`. Keys are per user.
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: "Any unique string per intended issue, e.g. a UUID the client generates"
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                issue_type: { type: string }
+                description: { type: string }
+                priority: { type: string }
+                assignee: { type: string }
+                parent: { type: string }
+                story_points: { type: integer }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "200":
+          description: "Replay: this Idempotency-Key already created this issue"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "409":
+          description: "idempotency_key_reused: the key was used for a different issue"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/board:
+    get:
+      tags: [boards]
+      summary: "Board: one column per status, cards in rank order. Defaults to the active sprint."
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: sprint_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Board" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/backlog:
+    get:
+      tags: [boards]
+      summary: "Unplanned, unfinished issues in rank order"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: after_rank
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Backlog" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [sprints]
+      summary: "Take issues out of their sprint"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issue_keys]
+              properties:
+                issue_keys: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueKeys" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/sprints:
+    get:
+      tags: [sprints]
+      summary: "All sprints"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SprintList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [sprints]
+      summary: "Create a future sprint"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                goal: { type: string }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/sprints/{id}/start:
+    post:
+      tags: [sprints]
+      summary: "Start a sprint (one active per project)"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "sprint_already_active or invalid_sprint_state"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/sprints/{id}/complete:
+    post:
+      tags: [sprints]
+      summary: "Complete the active sprint. Unfinished issues move to `move_to_sprint_id`, or the backlog."
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                move_to_sprint_id: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sprint" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "invalid_sprint_state"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{project_key}/sprints/{id}/issues:
+    post:
+      tags: [sprints]
+      summary: "Plan issues into a sprint"
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issue_keys]
+              properties:
+                issue_keys: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueKeys" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "invalid_sprint_state"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}:
+    get:
+      tags: [issues]
+      summary: "One issue, e.g. ENG-42"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    patch:
+      tags: [issues]
+      summary: "Edit fields. Send the `version` you read; if someone saved since, you get 409."
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer }
+                title: { type: string }
+                description: { type: string, nullable: true }
+                priority: { type: string }
+                story_points: { type: integer, nullable: true }
+                issue_type: { type: string }
+                assignee: { type: string, nullable: true }
+                parent: { type: string, nullable: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "stale_issue"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}/transitions:
+    get:
+      tags: [issues]
+      summary: "The statuses this issue can move to from where it is"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransitionList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [issues]
+      summary: "Move the issue to a status. Idempotent."
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "transition_not_allowed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}/rank:
+    post:
+      tags: [boards]
+      summary: "Drag and drop: place right `before` or right `after` another issue"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                before: { type: string }
+                after: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}/history:
+    get:
+      tags: [issues]
+      summary: "Everything that happened to this issue, oldest first"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: after_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}/watch:
+    put:
+      tags: [notifications]
+      summary: "Start watching"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [notifications]
+      summary: "Stop watching"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/issues/{issue_key}/comments:
+    get:
+      tags: [issues]
+      summary: "Comments, oldest first"
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: after_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommentList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [issues]
+      summary: "Comment. `@handle` notifies a project member."
+      parameters:
+        - name: issue_key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Comment" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "Your role in this project doesn't allow this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not a member, belongs to another organization, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "Invalid input"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/notifications:
+    get:
+      tags: [notifications]
+      summary: "Your notifications, newest first"
+      parameters:
+        - name: unread
+          in: query
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: before_event_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationList" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/notifications/{id}/read:
+    post:
+      tags: [notifications]
+      summary: "Mark as read. Idempotent."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notification" }
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: "Not your notification, or doesn't exist"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    UserSummary:
+      type: object
+      required: [id, handle, name]
+      properties:
+        id: { type: integer }
+        handle: { type: string }
+        name: { type: string }
+    Me:
+      allOf:
+        - $ref: "#/components/schemas/UserSummary"
+        - type: object
+          required: [organization]
+          properties:
+            organization: { type: string }
+    Project:
+      type: object
+      required: [id, key, name, created_at]
+      properties:
+        id: { type: integer }
+        key: { type: string, example: ENG }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+    ProjectList:
+      type: object
+      required: [projects]
+      properties:
+        projects: { type: array, items: { $ref: "#/components/schemas/Project" } }
+    StatusSummary:
+      type: object
+      required: [id, name, category]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        category: { type: string, enum: [todo, in_progress, done] }
+    ProjectDetail:
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [workflow]
+          properties:
+            workflow:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/StatusSummary"
+                  - type: object
+                    required: [transitions_to]
+                    properties:
+                      transitions_to: { type: array, items: { type: string } }
+    Member:
+      allOf:
+        - $ref: "#/components/schemas/UserSummary"
+        - type: object
+          required: [role]
+          properties:
+            role: { type: string, enum: [admin, member, viewer] }
+    MemberList:
+      type: object
+      required: [members]
+      properties:
+        members: { type: array, items: { $ref: "#/components/schemas/Member" } }
+    Issue:
+      type: object
+      required: [id, key, issue_type, title, description, priority, status, assignee, reporter, sprint_id, parent_key, story_points, rank, resolved_at, version, created_at, updated_at]
+      properties:
+        id: { type: integer }
+        key: { type: string, example: ENG-42 }
+        issue_type: { type: string, enum: [epic, story, task, bug] }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        priority: { type: string, enum: [lowest, low, medium, high, highest] }
+        status: { $ref: "#/components/schemas/StatusSummary" }
+        assignee:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/UserSummary"
+        reporter: { $ref: "#/components/schemas/UserSummary" }
+        sprint_id: { type: integer, nullable: true }
+        parent_key: { type: string, nullable: true }
+        story_points: { type: integer, nullable: true }
+        rank: { type: string, description: "Sort issues by this, byte by byte" }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        version: { type: integer, description: "Send this back when you PATCH" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SearchResult:
+      type: object
+      required: [issues, next_cursor]
+      properties:
+        issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        next_cursor: { type: string, nullable: true }
+    Backlog:
+      type: object
+      required: [issues, next_after_rank]
+      properties:
+        issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        next_after_rank: { type: string, nullable: true }
+    IssueKeys:
+      type: object
+      required: [issues]
+      properties:
+        issues: { type: array, items: { type: string } }
+    TransitionList:
+      type: object
+      required: [transitions]
+      properties:
+        transitions: { type: array, items: { $ref: "#/components/schemas/StatusSummary" } }
+    Sprint:
+      type: object
+      required: [id, name, goal, state, started_at, completed_at, committed_points, completed_points]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        goal: { type: string, nullable: true }
+        state: { type: string, enum: [future, active, closed] }
+        started_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        committed_points: { type: integer, nullable: true }
+        completed_points: { type: integer, nullable: true }
+    SprintList:
+      type: object
+      required: [sprints]
+      properties:
+        sprints: { type: array, items: { $ref: "#/components/schemas/Sprint" } }
+    Board:
+      type: object
+      required: [project, sprint, columns]
+      properties:
+        project: { type: string }
+        sprint:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Sprint"
+        columns:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/StatusSummary"
+              - type: object
+                required: [issues]
+                properties:
+                  issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+    Event:
+      type: object
+      required: [id, kind, actor, data, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [created, updated, transitioned, commented, sprint_changed] }
+        actor: { $ref: "#/components/schemas/UserSummary" }
+        data: { type: object }
+        created_at: { type: string, format: date-time }
+    EventList:
+      type: object
+      required: [events]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+    Comment:
+      type: object
+      required: [id, body, author, created_at]
+      properties:
+        id: { type: integer }
+        body: { type: string }
+        author: { $ref: "#/components/schemas/UserSummary" }
+        created_at: { type: string, format: date-time }
+    CommentList:
+      type: object
+      required: [comments]
+      properties:
+        comments: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+    Notification:
+      type: object
+      required: [id, event_id, read, issue_key, kind, actor, data, created_at]
+      properties:
+        id: { type: integer }
+        event_id: { type: integer, description: "Pass as before_event_id for the next page" }
+        read: { type: boolean }
+        issue_key: { type: string }
+        kind: { type: string }
+        actor: { $ref: "#/components/schemas/UserSummary" }
+        data: { type: object }
+        created_at: { type: string, format: date-time }
+    NotificationList:
+      type: object
+      required: [notifications]
+      properties:
+        notifications: { type: array, items: { $ref: "#/components/schemas/Notification" } }
