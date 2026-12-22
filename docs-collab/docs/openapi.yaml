@@ -1,0 +1,284 @@
+openapi: 3.0.3
+info:
+  title: Collaborative documents API
+  version: 1.0.0
+  description: |
+    Several people edit one text at the same time.
+
+    - Authenticate with `Authorization: Bearer <token>`; `bin/rails 'demo:token[ana]'` prints one.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - Changes of others arrive over a WebSocket at `/cable` (Action Cable, `DocumentChannel`
+      with `token`, `document_id` and `client_id`).
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8109
+    description: development
+tags:
+  - name: documents
+  - name: operations
+  - name: revisions
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+  /v1/documents:
+    get:
+      tags: [documents]
+      summary: "Mine, and those shared with me"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Documents" }
+        "401": { $ref: "#/components/responses/E401" }
+    post:
+      tags: [documents]
+      summary: "Start an empty document"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/documents/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [documents]
+      summary: "Open it: the text and the revision it belongs to"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/documents/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [documents]
+      summary: "Give someone access, or take it away with role null"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle, role]
+              properties:
+                handle: { type: string }
+                role: { type: string, enum: [viewer, editor], nullable: true }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shares" }
+        "401": { $ref: "#/components/responses/E401" }
+        "403": { $ref: "#/components/responses/E403" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/documents/{id}/operations:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [operations]
+      summary: "What did I miss? At most 500, so ask until you have `latest_revision`"
+      parameters:
+        - { name: since, in: query, description: "The last revision you have", schema: { type: string } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operations" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+    post:
+      tags: [operations]
+      summary: "Send a change made on `base_revision`. Safe to repeat with the same client_id and seq"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, seq, base_revision, ops]
+              properties:
+                client_id: { type: string, format: uuid, description: "One browser tab" }
+                seq: { type: integer, description: "1 for its first change, then 2, 3..." }
+                base_revision: { type: integer }
+                ops: { type: array, items: { oneOf: [ { type: integer }, { type: string } ] }, description: "5 keeps 5 characters, \"hi\" inserts, -3 deletes 3. Counts Unicode code points and covers the whole text" }
+      responses:
+        "201":
+          description: "Where it ended up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "401": { $ref: "#/components/responses/E401" }
+        "403": { $ref: "#/components/responses/E403" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/documents/{id}/revisions/{revision}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: revision, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [revisions]
+      summary: "The text as it was"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Revision" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/documents/{id}/revisions/{revision}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: revision, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [revisions]
+      summary: "Go back to it, as a new change"
+      responses:
+        "201":
+          description: "Restored"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "401": { $ref: "#/components/responses/E401" }
+        "403": { $ref: "#/components/responses/E403" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  responses:
+    E401:
+      description: "Missing or invalid token"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E403:
+      description: "forbidden: your role doesn't allow this"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found, or not shared with you"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "too_far_behind: load the document again"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "The request is invalid"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    DocumentSummary:
+      type: object
+      additionalProperties: false
+      required: [id, title, revision]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        revision: { type: integer }
+    Documents:
+      type: object
+      additionalProperties: false
+      required: [documents]
+      properties:
+        documents: { type: array, items: { $ref: "#/components/schemas/DocumentSummary" } }
+    Document:
+      type: object
+      additionalProperties: false
+      required: [id, title, revision, content, role]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        revision: { type: integer }
+        content: { type: string }
+        role: { type: string, enum: [owner, editor, viewer] }
+    Share:
+      type: object
+      additionalProperties: false
+      required: [handle, role]
+      properties:
+        handle: { type: string }
+        role: { type: string, enum: [viewer, editor] }
+    Shares:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares: { type: array, items: { $ref: "#/components/schemas/Share" } }
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [revision, client_id, seq, user_id, ops]
+      properties:
+        revision: { type: integer }
+        client_id: { type: string, format: uuid }
+        seq: { type: integer }
+        user_id: { type: integer }
+        ops: { type: array, items: { oneOf: [ { type: integer }, { type: string } ] }, description: "5 keeps 5 characters, \"hi\" inserts, -3 deletes 3. Counts Unicode code points and covers the whole text" }
+    Operations:
+      type: object
+      additionalProperties: false
+      required: [operations, latest_revision]
+      properties:
+        operations: { type: array, items: { $ref: "#/components/schemas/Operation" } }
+        latest_revision: { type: integer }
+    Revision:
+      type: object
+      additionalProperties: false
+      required: [revision, content]
+      properties:
+        revision: { type: integer }
+        content: { type: string }
