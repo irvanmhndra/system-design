@@ -1,0 +1,634 @@
+openapi: 3.0.3
+info:
+  title: Drive clone API
+  version: 1.0.0
+  description: |
+    Files, folders, versions, sharing, and a change feed that keeps devices in sync.
+
+    **Uploading a file**
+    1. Cut it into chunks of at most 4 MiB and hash each one (SHA-256).
+    2. `POST /v1/uploads` with the list. The answer says which chunks to send, and where.
+    3. `PUT` each missing chunk to its URL. In parallel if you like, in any order.
+    4. `POST /v1/uploads/{id}/complete`.
+
+    **Keeping a device in sync**
+    1. `GET /v1/me` and remember `changes_cursor`.
+    2. List the folders from `root`.
+    3. From then on, `GET /v1/changes?cursor=...` and remember the new cursor.
+
+    - Authenticate with `Authorization: Bearer <JWT>`. In development:
+      `bin/rails 'demo:token[ana]'`.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - An item you have no access to returns 404, exactly like one that doesn't exist.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8105
+    description: development
+tags:
+  - name: files
+  - name: uploads
+  - name: sharing
+  - name: sync
+  - name: store
+    description: "Stand-in for S3. You never build these URLs; the API gives them to you."
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200": { description: OK }
+  /v1/me:
+    get:
+      tags: [sync]
+      summary: "Who the token belongs to, storage used, and where to start syncing"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/changes:
+    get:
+      tags: [sync]
+      summary: "What changed since `cursor`"
+      parameters:
+        - name: cursor
+          in: query
+          description: "A number: `changes_cursor` or the last `cursor`"
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: "1 to 500, default 100"
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Changes" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /v1/shared:
+    get:
+      tags: [sharing]
+      summary: "Items other people shared with me"
+      parameters:
+        - name: limit
+          in: query
+          description: "1 to 500, default 100"
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/trash:
+    get:
+      tags: [files]
+      summary: "What's in my trash (deleted for good after 30 days)"
+      parameters:
+        - name: limit
+          in: query
+          description: "1 to 500, default 100"
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/folders:
+    post:
+      tags: [files]
+      summary: "Create a folder"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                parent_id: { type: integer, description: "Default: your top folder" }
+                name: { type: string }
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /v1/nodes/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    get:
+      tags: [files]
+      summary: "One file or folder"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [files]
+      summary: "Rename and/or move"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lock_version]
+              properties:
+                lock_version: { type: integer, description: "The one you loaded; 409 stale_node if it changed" }
+                name: { type: string }
+                parent_id: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      tags: [files]
+      summary: "Move to the trash"
+      responses:
+        "204": { description: "Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /v1/nodes/{id}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    post:
+      tags: [files]
+      summary: "Bring back from the trash"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/nodes/{id}/children:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    get:
+      tags: [files]
+      summary: "What's in a folder, by name"
+      parameters:
+        - name: limit
+          in: query
+          description: "1 to 500, default 100"
+          schema: { type: integer }
+        - name: after
+          in: query
+          description: "`next_after` from the previous page"
+          schema: { type: string }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/nodes/{id}/content:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    get:
+      tags: [files]
+      summary: "Download: the chunks in order, each with a URL"
+      parameters:
+        - name: version
+          in: query
+          description: "Default: the current one"
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Content" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /v1/nodes/{id}/versions:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    get:
+      tags: [files]
+      summary: "The file's history, newest first"
+      parameters:
+        - name: limit
+          in: query
+          description: "1 to 500, default 100"
+          schema: { type: integer }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /v1/nodes/{id}/versions/{number}/restore:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+      - { $ref: "#/components/parameters/Number" }
+    post:
+      tags: [files]
+      summary: "Make an old version current again, as a new version"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "507": { $ref: "#/components/responses/QuotaExceeded" }
+  /v1/nodes/{id}/shares:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+    get:
+      tags: [sharing]
+      summary: "Who this item is shared with (owner only)"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/nodes/{id}/shares/{handle}:
+    parameters:
+      - { $ref: "#/components/parameters/NodeId" }
+      - { $ref: "#/components/parameters/Handle" }
+    put:
+      tags: [sharing]
+      summary: "Share an item and everything in it, or change the role"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [viewer, editor] }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      tags: [sharing]
+      summary: "Stop sharing"
+      responses:
+        "204": { description: "Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/uploads:
+    post:
+      tags: [uploads]
+      summary: "Start an upload"
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: "Any string that's unique to this upload. Retry with the same one and you get the same upload back."
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chunks]
+              properties:
+                chunks:
+                  type: array
+                  description: "In file order. At most 2560."
+                  items: { $ref: "#/components/schemas/ChunkRef" }
+                parent_id: { type: integer, description: "New file: the folder. Default: your top folder" }
+                name: { type: string, description: "New file: its name" }
+                node_id: { type: integer, description: "New version: the file" }
+                base_version: { type: integer, description: "New version: the version you edited" }
+                on_conflict:
+                  type: string
+                  enum: [fail, copy]
+                  description: "If the file has a newer version by now: 409, or save yours next to it as a conflicted copy"
+      responses:
+        "201":
+          description: "Started"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "200":
+          description: "This Idempotency-Key was used before: the same upload"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "507": { $ref: "#/components/responses/QuotaExceeded" }
+  /v1/uploads/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/UploadId" }
+    get:
+      tags: [uploads]
+      summary: "Status, and what's still missing (to resume)"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/uploads/{id}/complete:
+    parameters:
+      - { $ref: "#/components/parameters/UploadId" }
+    post:
+      tags: [uploads]
+      summary: "Turn the uploaded chunks into a file version. Safe to repeat"
+      responses:
+        "201":
+          description: "Saved"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "200":
+          description: "It was already saved; the same result"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "507": { $ref: "#/components/responses/QuotaExceeded" }
+  /objects/{token}:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+    put:
+      tags: [store]
+      summary: "Send one chunk"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204": { description: "Done" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    get:
+      tags: [store]
+      summary: "Fetch one chunk"
+      security: []
+      responses:
+        "200":
+          description: "The chunk's bytes"
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    NodeId: { name: id, in: path, required: true, description: "A node id, or `root` for your top folder", schema: { type: string } }
+    Number: { name: number, in: path, required: true, schema: { type: integer } }
+    Handle: { name: handle, in: path, required: true, schema: { type: string } }
+    UploadId: { name: id, in: path, required: true, schema: { type: string } }
+    Token: { name: token, in: path, required: true, schema: { type: string } }
+  responses:
+    Unauthorized:
+      description: "Missing or invalid access token"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: "You can see it, but not do this (or the URL is invalid or expired)"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "It doesn't exist, or you have no access to it"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: "name_taken, stale_node, version_conflict, chunks_missing or idempotency_key_reused"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: "upload_expired"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Invalid:
+      description: "The request is invalid"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    QuotaExceeded:
+      description: "quota_exceeded: the owner's storage is full"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, handle, name]
+      properties:
+        id: { type: integer }
+        handle: { type: string }
+        name: { type: string }
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, handle, name, root_id, used_bytes, quota_bytes, changes_cursor]
+      properties:
+        id: { type: integer }
+        handle: { type: string }
+        name: { type: string }
+        root_id: { type: integer }
+        used_bytes: { type: integer }
+        quota_bytes: { type: integer }
+        changes_cursor: { type: integer }
+    Node:
+      type: object
+      additionalProperties: false
+      required: [id, parent_id, kind, name, version, size, lock_version, role, updated_at, trashed_at]
+      properties:
+        id: { type: integer }
+        parent_id: { type: integer, nullable: true, description: "null for a top folder, and for the top item someone shared with you" }
+        kind: { type: string, enum: [folder, file] }
+        name: { type: string }
+        version: { type: integer, description: "Content version. 0 for folders" }
+        size: { type: integer }
+        lock_version: { type: integer, description: "Name and place" }
+        role: { type: string, enum: [owner, editor, viewer] }
+        updated_at: { type: string, format: date-time }
+        trashed_at: { type: string, format: date-time, nullable: true }
+    NodeList:
+      type: object
+      additionalProperties: false
+      required: [nodes]
+      properties:
+        nodes: { type: array, items: { $ref: "#/components/schemas/Node" } }
+    NodePage:
+      type: object
+      additionalProperties: false
+      required: [nodes, next_after]
+      properties:
+        nodes: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        next_after: { type: string, nullable: true }
+    Version:
+      type: object
+      additionalProperties: false
+      required: [number, size, author, created_at]
+      properties:
+        number: { type: integer }
+        size: { type: integer }
+        author: { type: string }
+        created_at: { type: string, format: date-time }
+    VersionList:
+      type: object
+      additionalProperties: false
+      required: [versions]
+      properties:
+        versions: { type: array, items: { $ref: "#/components/schemas/Version" } }
+    ContentChunk:
+      type: object
+      additionalProperties: false
+      required: [position, sha256, size, url]
+      properties:
+        position: { type: integer }
+        sha256: { type: string }
+        size: { type: integer }
+        url: { type: string }
+    Content:
+      type: object
+      additionalProperties: false
+      required: [node_id, version, size, chunks]
+      properties:
+        node_id: { type: integer }
+        version: { type: integer }
+        size: { type: integer }
+        chunks: { type: array, items: { $ref: "#/components/schemas/ContentChunk" } }
+    Share:
+      type: object
+      additionalProperties: false
+      required: [user, role]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        role: { type: string, enum: [viewer, editor] }
+    ShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares: { type: array, items: { $ref: "#/components/schemas/Share" } }
+    ChunkRef:
+      type: object
+      additionalProperties: false
+      required: [sha256, size]
+      properties:
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        size: { type: integer, minimum: 1, maximum: 4194304 }
+    MissingChunk:
+      type: object
+      additionalProperties: false
+      required: [sha256, size, url]
+      properties:
+        sha256: { type: string }
+        size: { type: integer }
+        url: { type: string, description: "PUT the bytes here within 1 hour" }
+    Upload:
+      type: object
+      additionalProperties: false
+      required: [id, status, expires_at, missing, node]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, completed, expired] }
+        expires_at: { type: string, format: date-time }
+        missing: { type: array, items: { $ref: "#/components/schemas/MissingChunk" } }
+        node: { nullable: true, allOf: [ { $ref: "#/components/schemas/Node" } ] }
+    Change:
+      type: object
+      additionalProperties: false
+      required: [seq, kind, node_id, node]
+      properties:
+        seq: { type: integer }
+        kind: { type: string, enum: [upserted, removed], description: "removed: trashed, or no longer shared with you" }
+        node_id: { type: integer }
+        node: { nullable: true, allOf: [ { $ref: "#/components/schemas/Node" } ] }
+    Changes:
+      type: object
+      additionalProperties: false
+      required: [changes, cursor, has_more]
+      properties:
+        changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
+        cursor: { type: integer }
+        has_more: { type: boolean }
