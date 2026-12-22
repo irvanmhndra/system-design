@@ -1,0 +1,32 @@
+{
+  "note": "Local smoke load; includes Python HTTP client overhead. Not production capacity.",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "results": [
+    {
+      "scenario": "one_hot_channel",
+      "writers": 8,
+      "accepted_messages": 200,
+      "elapsed_seconds": 0.187,
+      "accepted_messages_per_second": 1068.02,
+      "http_latency_ms": {
+        "p50": 4.63,
+        "p95": 18.36,
+        "p99": 38.66
+      },
+      "history_verified": true
+    },
+    {
+      "scenario": "one_channel_per_writer",
+      "writers": 8,
+      "accepted_messages": 200,
+      "elapsed_seconds": 0.089,
+      "accepted_messages_per_second": 2256.84,
+      "http_latency_ms": {
+        "p50": 3.03,
+        "p95": 4.53,
+        "p99": 8.63
+      },
+      "history_verified": true
+    }
+  ]
+}
