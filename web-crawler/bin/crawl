@@ -1,0 +1,26 @@
+#!/usr/bin/env ruby
+# The crawler itself: bin/crawl [threads]. Run as many as you like, on as many
+# machines as you like. They only meet in the database.
+require_relative "../config/environment"
+
+threads = Integer(ARGV.first || 10)
+stop = false
+%w[INT TERM].each { |signal| trap(signal) { stop = true } }
+puts "Crawling with #{threads} threads. Ctrl-C to stop."
+
+Array.new(threads) do
+  Thread.new do
+    until stop
+      begin
+        # A thread that finds nothing asks again a moment later.
+        worked = Rails.application.executor.wrap { Visit.next }
+        sleep 0.2 unless worked
+      rescue StandardError => e
+        # One strange page must not stop the crawler. Its host comes back when
+        # the lease runs out.
+        Rails.logger.error("#{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}")
+        sleep 1
+      end
+    end
+  end
+end.each(&:join)
