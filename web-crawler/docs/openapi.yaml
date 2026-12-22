@@ -1,0 +1,177 @@
+openapi: 3.0.3
+info:
+  title: Web crawler API
+  version: 1.0.0
+  description: |
+    Give it a page to start from, then search what it found.
+
+    - Authenticate with `Authorization: Bearer <API key>`. In development: `dev-key-crawler`.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8108
+    description: development
+tags:
+  - name: crawl
+  - name: pages
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+  /v1/seeds:
+    post:
+      tags: [crawl]
+      summary: "Start here. The crawler follows the links from this page"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string }
+      responses:
+        "202":
+          description: "In line"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Seed" }
+        "401": { $ref: "#/components/responses/E401" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/stats:
+    get:
+      tags: [crawl]
+      summary: "How far it is"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/search:
+    get:
+      tags: [pages]
+      summary: "The 20 best pages for some words"
+      parameters:
+        - { name: q, in: query, description: "Words, \"a phrase\", -without", schema: { type: string } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Results" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/pages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pages]
+      summary: "One page"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Page" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, description: "An API key" }
+  responses:
+    E401:
+      description: "Missing or invalid API key"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "host_full"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "invalid_url"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Seed:
+      type: object
+      additionalProperties: false
+      required: [id, url, status]
+      properties:
+        id: { type: integer }
+        url: { type: string }
+        status: { type: string }
+    Stats:
+      type: object
+      additionalProperties: false
+      required: [urls, hosts, waiting, pages, duplicates]
+      properties:
+        urls: { type: object, description: "Count per status" }
+        hosts: { type: integer }
+        waiting: { type: integer, description: "URLs that are due now" }
+        pages: { type: integer }
+        duplicates: { type: integer }
+    Result:
+      type: object
+      additionalProperties: false
+      required: [id, url, title, snippet, score]
+      properties:
+        id: { type: integer }
+        url: { type: string }
+        title: { type: string }
+        snippet: { type: string }
+        score: { type: number }
+    Results:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: "#/components/schemas/Result" } }
+    Page:
+      type: object
+      additionalProperties: false
+      required: [id, url, title, text, duplicate_of, fetched_at, next_visit_at, links_out, links_in]
+      properties:
+        id: { type: integer }
+        url: { type: string }
+        title: { type: string }
+        text: { type: string }
+        duplicate_of: { type: integer, nullable: true }
+        fetched_at: { type: string, format: date-time, nullable: true }
+        next_visit_at: { type: string, format: date-time, nullable: true }
+        links_out: { type: integer }
+        links_in: { type: integer }
