@@ -1,0 +1,8 @@
+# Postgres LISTEN/NOTIFY carries messages between the web processes, so there's
+# no Redis to run. A NOTIFY holds at most 8,000 bytes: see Operation#announce.
+development:
+  adapter: postgresql
+test:
+  adapter: test
+production:
+  adapter: postgresql
