@@ -1,0 +1,283 @@
+openapi: 3.0.3
+info:
+  title: Ad click aggregation API
+  version: 1.0.0
+  description: |
+    Clicks come in at `POST /v1/clicks` (no key: browsers and apps send them).
+    Advertisers read counts per ad and window.
+
+    - Authenticate with `Authorization: Bearer <API key>`; `bin/rails db:seed` prints one.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - Counts lag a few seconds behind. A window is `final` when the watermark has
+      passed it; clicks that come later are added to it and counted in `late_clicks`.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8111
+    description: development
+tags:
+  - name: clicks
+  - name: ads
+  - name: reports
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+  /v1/clicks:
+    post:
+      tags: [clicks]
+      summary: "Record clicks. Sending one again is safe"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clicks]
+              properties:
+                clicks:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [click_id, ad_id, occurred_at]
+                    properties:
+                      click_id: { type: string, format: uuid, description: "Made by the client, the same for every retry" }
+                      ad_id: { type: integer }
+                      occurred_at: { type: string, format: date-time, description: "When the click happened. A time in the future counts as now" }
+                      country: { type: string, pattern: "^[A-Z]{2}$", description: "ZZ if unknown" }
+      responses:
+        "202":
+          description: "Looked at. Send the ones with status retry_later again"
+          headers:
+            Retry-After:
+              description: "Seconds; present when some clicks should be sent again"
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestResult" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503":
+          description: "The click log is unavailable; nothing was taken, send again"
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/ads:
+    get:
+      tags: [ads]
+      summary: "Your ads"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ads]
+                properties:
+                  ads:
+                    type: array
+                    items: { $ref: "#/components/schemas/Ad" }
+        "401": { $ref: "#/components/responses/E401" }
+    post:
+      tags: [ads]
+      summary: "Create an ad"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ad" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/ads/{id}/clicks:
+    get:
+      tags: [reports]
+      summary: "Clicks of one ad, per window"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "Default: an hour before `to`" }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: "Default: now. At most 24 hours after `from`" }
+        - { name: country, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ad_id, window_seconds, final_until, total, windows]
+                properties:
+                  ad_id: { type: integer }
+                  window_seconds: { type: integer }
+                  final_until: { type: string, format: date-time }
+                  total: { type: integer }
+                  windows:
+                    type: array
+                    items: { $ref: "#/components/schemas/Window" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/top:
+    get:
+      tags: [reports]
+      summary: "Your most clicked ads in the last complete windows"
+      parameters:
+        - { name: seconds, in: query, schema: { type: integer, minimum: 1, maximum: 86400, default: 300 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+        - { name: country, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [from, to, final, ads]
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  final: { type: boolean, description: "No window in the range will change any more, normally" }
+                  ads:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [ad_id, name, clicks]
+                      properties:
+                        ad_id: { type: integer }
+                        name: { type: string }
+                        clicks: { type: integer }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/pipeline:
+    get:
+      tags: [reports]
+      summary: "How far behind each partition is"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [final_until, window_seconds, partitions]
+                properties:
+                  final_until: { type: string, format: date-time }
+                  window_seconds: { type: integer }
+                  partitions:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [partition, backlog, aggregator, archiver]
+                      properties:
+                        partition: { type: integer }
+                        backlog: { type: integer, description: "Entries in the stream, handled or not" }
+                        aggregator: { $ref: "#/components/schemas/Consumer" }
+                        archiver: { $ref: "#/components/schemas/Consumer" }
+        "401": { $ref: "#/components/responses/E401" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  responses:
+    E401:
+      description: "Missing or invalid API key"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found, or not yours"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "The request is invalid"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Ad:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    Window:
+      type: object
+      additionalProperties: false
+      required: [start, clicks, late_clicks, final]
+      properties:
+        start: { type: string, format: date-time }
+        clicks: { type: integer }
+        late_clicks: { type: integer }
+        final: { type: boolean }
+    Consumer:
+      type: object
+      additionalProperties: false
+      required: [owner, position, seconds_behind]
+      properties:
+        owner: { type: string, nullable: true, description: "The worker with the lease, if any" }
+        position: { type: string, description: "Last stream id handled" }
+        seconds_behind: { type: number }
+    IngestResult:
+      type: object
+      additionalProperties: false
+      required: [accepted, duplicates, retry_later, results]
+      properties:
+        accepted: { type: integer }
+        duplicates: { type: integer }
+        retry_later: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [click_id, status]
+            properties:
+              click_id: { type: string, nullable: true }
+              status:
+                type: string
+                enum: [accepted, duplicate, retry_later, invalid, unknown_ad, too_old]
