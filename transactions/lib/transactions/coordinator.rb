@@ -116,9 +116,11 @@ module Transactions
       commit = refusal.nil? && !read
       decision = { "t" => "commit", "tx" => tx, "id" => id, "shards" => by_shard.keys }
       seq = @lock.synchronize do
-        if commit && @aborted.delete?(tx)
+        # Also for a read: that shard let go of its accounts, so its balances may be
+        # from another moment than the others'.
+        if @aborted.delete?(tx)
           commit = false
-          refusal = { "reason" => "a shard stopped waiting for the decision" }
+          refusal ||= { "reason" => "a shard stopped waiting for the decision" }
         end
         @running[tx]["phase"] = commit ? "deciding" : "aborting"
         if commit

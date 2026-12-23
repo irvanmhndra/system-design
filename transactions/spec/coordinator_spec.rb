@@ -85,6 +85,20 @@ RSpec.describe Transactions::Coordinator do
       expect(seen).to eq([ "wait" ])
     end
 
+    it "gives up an audit when a shard stopped waiting for it, instead of adding up two moments" do
+      voted = Queue.new
+      auditor = described_class.new(Transactions::Journal::Memory.new, 3, call: lambda do |shard, request|
+        if request["api"] == "prepare" && shard == 2 # slow: the others have waited too long already
+          2.times { voted.pop }
+          bank.shards.first(2).each { |other| other.in_doubt(0).each { |tx| other.abort(tx) if auditor_says(tx) == "abort" } }
+          bank.shards[2].step("t:credit", "A02", 100) # half of a transfer
+        end
+        bank.shards[shard].handle(request).tap { voted << shard if request["api"] == "prepare" }
+      end)
+      define_singleton_method(:auditor_says) { |tx| auditor.status(tx) }
+      expect(auditor.audit(tries: 1)).to include("status" => "aborted")
+    end
+
     it "tries an audit again, always as old as the first try" do
       ages = []
       shard = bank.shards[1]
