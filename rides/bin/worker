@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# bin/worker NAME ENGINE SHARDS WALLET    SHARDS: addresses in the order jakarta-west,
+# jakarta-east, bandung, surabaya
+require "bundler/setup"
+require_relative "../lib/rides"
+
+name, engine, shards, wallet = ARGV
+abort "bin/worker NAME ENGINE SHARDS WALLET" unless wallet
+worker = Rides::Worker.new(name, engine: Rides.address(engine), shards: Rides.shard_addresses(shards), wallet: Rides.address(wallet))
+%w[INT TERM].each { |signal| trap(signal) { exit!(0) } }
+sleep
+worker.close

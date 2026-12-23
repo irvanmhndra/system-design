@@ -1,0 +1,43 @@
+#!/usr/bin/env ruby
+# Four shards, the wallet, the engine, two workers, pretend phones and the page.
+# Whatever dies is started again 2 s later, like a supervisor would. Ctrl-C stops it.
+root = File.expand_path("..", __dir__)
+data = ENV.fetch("DATA_DIR", "data")
+shards = %w[jakarta-west jakarta-east bandung surabaya].each_with_index.to_h { |name, i| [ name, 8251 + i ] }
+addresses = shards.values.map { |port| "127.0.0.1:#{port}" }.join(",")
+engine = "127.0.0.1:8255"
+wallet = "127.0.0.1:8256"
+commands = shards.to_h { |name, port| [ name, "bin/shard #{name} #{port} #{data}/#{name}" ] }
+commands["wallet"] = "bin/wallet 8256 #{data}/wallet"
+commands["engine"] = "bin/engine 8255 #{data}/engine"
+commands["worker a"] = "bin/worker a #{engine} #{addresses} #{wallet}"
+commands["worker b"] = "bin/worker b #{engine} #{addresses} #{wallet}"
+commands["phones"] = "bin/phones #{engine} #{addresses} #{ENV.fetch('DRIVERS', 25)} #{ENV.fetch('RIDERS', 0.5)}"
+commands["page"] = "bin/console 8250 #{engine} #{addresses} #{wallet}"
+
+$stdout.sync = true
+pids = {}
+stopping = false
+lock = Mutex.new
+threads = commands.map do |name, command|
+  Thread.new do
+    until stopping
+      pid = spawn(*command.split, chdir: root, pgroup: true)
+      lock.synchronize { pids[name] = pid }
+      puts "#{name.ljust(12)} process #{pid}: #{command}"
+      Process.wait(pid)
+      break if stopping
+
+      puts "#{name} stopped; starting it again in 2 s"
+      sleep 2
+    end
+  end
+end
+puts "http://localhost:8250"
+%w[INT TERM].each do |signal|
+  trap(signal) do
+    stopping = true
+    pids.each_value { |pid| Process.kill("CONT", pid) && Process.kill("TERM", pid) rescue nil }
+  end
+end
+threads.each(&:join)

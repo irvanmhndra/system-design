@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# bin/wallet PORT DIR    RIDES_LOSE=0.3 hangs up on 30 % of charges after making them.
+require "bundler/setup"
+require_relative "../lib/rides"
+
+port, dir = ARGV
+abort "bin/wallet PORT DIR" unless dir
+server = Rides::WalletServer.new(dir, port: Integer(port), sync: ENV["RIDES_SYNC"] != "0", lose: Float(ENV.fetch("RIDES_LOSE", "0")))
+# A trap may not take locks, and exit in another thread ends only that thread: so the
+# main thread waits for the signal and closes the server itself.
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+server.close

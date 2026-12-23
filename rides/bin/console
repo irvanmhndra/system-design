@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# The page. bin/console PORT ENGINE SHARDS WALLET
+require "bundler/setup"
+require "puma"
+require "puma/configuration"
+require "puma/launcher"
+require_relative "../lib/rides"
+require_relative "../lib/rides/console"
+
+port, engine, shards, wallet = ARGV
+abort "bin/console PORT ENGINE SHARDS WALLET" unless wallet
+Puma::Launcher.new(Puma::Configuration.new do |config|
+  config.app Rides::Console.new(engine, shards, wallet)
+  config.bind "tcp://127.0.0.1:#{port}"
+  config.threads 8, 8
+  config.quiet
+end).run

@@ -1,0 +1,10 @@
+#!/usr/bin/env ruby
+# bin/phones ENGINE SHARDS [DRIVERS_PER_CITY] [RIDERS_PER_SECOND]
+require "bundler/setup"
+require_relative "../lib/rides"
+
+engine, shards, drivers, riders = ARGV
+abort "bin/phones ENGINE SHARDS [DRIVERS_PER_CITY] [RIDERS_PER_SECOND]" unless shards
+Rides::Phones.new(engine: Rides.address(engine), shards: Rides.shard_addresses(shards), drivers: Integer(drivers || 25), riders: Float(riders || 1))
+%w[INT TERM].each { |signal| trap(signal) { exit!(0) } }
+sleep

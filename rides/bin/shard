@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# bin/shard NAME PORT DIR
+require "bundler/setup"
+require_relative "../lib/rides"
+
+name, port, dir = ARGV
+abort "bin/shard NAME PORT DIR, NAME one of #{Rides::SHARDS.join(', ')}" unless dir && Rides::SHARDS.include?(name)
+server = Rides::ShardServer.new(name, dir, port: Integer(port), sync: ENV["RIDES_SYNC"] != "0")
+# A trap may not take locks, and exit in another thread ends only that thread: so the
+# main thread waits for the signal and closes the server itself.
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+server.close
