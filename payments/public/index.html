@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payments</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <header><h1 id="title">Payments</h1><button id="leave" type="button" hidden>Switch merchant</button></header>
+    <p id="message" role="status"></p>
+    <section id="join" class="card" hidden>
+      <h2>Open a merchant account</h2>
+      <form id="join-form"><label>Shop name <input name="name" required maxlength="100"></label><button class="primary">Open account</button></form>
+    </section>
+    <div id="shop" hidden>
+      <section class="card"><h2>Balance</h2><div id="balances" class="balances"></div></section>
+      <section class="card">
+        <h2>Take a payment</h2>
+        <form id="pay-form">
+          <label>Amount <input name="amount" inputmode="decimal" value="10.00" required size="8"></label>
+          <label>Currency <select name="currency"><option>USD</option><option>EUR</option><option>IDR</option><option>SGD</option><option>JPY</option></select></label>
+          <label>Card <select name="source">
+            <option value="tok_ok">Works</option><option value="tok_declined">Declined by the bank</option>
+            <option value="tok_timeout">Money taken, answer lost</option><option value="tok_lost">Question lost</option>
+            <option value="tok_error">Money taken, then an error</option><option value="tok_down">Provider down for a while</option>
+            <option value="tok_capture_fails">Capture fails</option><option value="tok_refund_fails">Refunds fail</option>
+          </select></label>
+          <label class="check"><input type="checkbox" name="later"> Only reserve</label>
+          <button class="primary">Pay</button>
+        </form>
+      </section>
+      <section class="card"><h2>Payments</h2><div id="payments"></div><button id="more" type="button" hidden>Show more</button></section>
+      <section class="card"><h2>Payouts</h2><div id="payouts"></div></section>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
