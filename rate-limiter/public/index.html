@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rate limiter</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Rate limiter</h1>
+  <p id="message" role="status"></p>
+
+  <section>
+    <h2>Same limit, four algorithms</h2>
+    <p class="hint">Each allows 10 requests in 10 seconds. A bar is one request: tall when it got through, short when it was refused. Gray lines are the windows of the clock.</p>
+    <div class="row">
+      <button data-send="1">Send 1</button>
+      <button data-send="15">Send 15 at once</button>
+      <button id="edge" class="primary">Use both sides of a window</button>
+      <label><input type="checkbox" id="steady"> 2 a second</label>
+    </div>
+    <div id="lanes"></div>
+  </section>
+
+  <section>
+    <h2>An API with plans</h2>
+    <div class="row">
+      <label>Key
+        <select id="key">
+          <option value="">none (by address)</option>
+          <option value="demo-free">demo-free</option>
+          <option value="demo-pro">demo-pro</option>
+        </select>
+      </label>
+      <button id="search">50 searches</button>
+      <button id="login">8 logins as one account</button>
+      <button id="reports">4 reports at once</button>
+    </div>
+    <p id="result" class="hint">Nothing sent yet.</p>
+  </section>
+
+  <section>
+    <h2>Rules</h2>
+    <p class="hint">From config/limits.yml. Change it, and the next request follows. Redis: <b id="redis">?</b></p>
+    <div class="scroll"><table><thead><tr><th>Rule</th><th>Counts by</th><th>Limit</th><th>Without Redis</th><th>Allowed</th><th>Refused</th></tr></thead><tbody id="rules"></tbody></table></div>
+    <p id="saved" class="hint"></p>
+  </section>
+</main>
+</body>
+</html>
