@@ -1,5 +1,8 @@
 # Distributed key-value store ("Design DynamoDB / Cassandra")
 
+**Dynamo-style**: leaderless, like the Dynamo paper (2007) and Cassandra, the opposite of `../raft`. Any node takes
+reads and writes, and conflicts are kept and resolved afterwards instead of being prevented.
+
 Every other app here has one Postgres that is always right. What if the data doesn't fit on one machine? What if a
 machine dies, and nobody should notice? Then there is no "always right" any more, and this app is about what you do
 instead. It's a database written from scratch: plain Ruby, no Rails, no Postgres, no Redis.
