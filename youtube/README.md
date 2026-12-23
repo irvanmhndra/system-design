@@ -21,8 +21,57 @@ The interesting parts:
 - **View counts** buffered in Redis and moved to Postgres exactly once, even when
   the mover crashes halfway.
 
+**In one minute:** the browser sends a file in chunks and can go on after any break. A finished upload becomes a graph of small tasks in a Postgres table: look at it, cut it into 4-second pieces, encode each piece in each
+quality, join them up. Workers take tasks on a lease, the lowest quality first. Players get a playlist of small files that never change, so a CDN can keep them.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [architecture](#3-architecture) · [API](#4-api) ·
+[data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) · [scaling](#8-scaling-further) ·
+[trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
+## 1. Requirements
+
+**What it does**
+
+- Upload videos up to 2 GB, over bad connections.
+- Turn each into several qualities, and play it as soon as the first is ready.
+- Public, unlisted and private videos.
+- A feed, channels, view counts.
+- Delete.
+
+**How well**
+
+- An upload never starts from zero again.
+- A worker may die at any moment. No video gets stuck, none gets half a file.
+- Watching must work even when uploading doesn't.
+- View counts may be some seconds late, but not wrong.
+
+**Left out on purpose:** search, recommendations, comments, live video, copyright checks.
+
+## 2. Estimates
+
+500,000 uploads a day, 5 minutes each, and 1 billion views a day:
+
+| | |
+|---|---|
+| Uploads | 500,000 × ~100 MB = 50 TB a day, about 4.6 Gbit/s on average |
+| Encoding | 500,000 × 5 min = 2.5M minutes of video a day. All five qualities take one core about as long as the video runs with a fast preset: 2.5M min / 1,440 = **1,700 cores** all day |
+| Storage of the results | 300 + 600 + 1000 + 2500 + 5000 kbit/s ≈ 9.4 Mbit/s → 350 MB per video, **175 TB a day** |
+| Watching | 1 billion × 4 min × 2 Mbit/s = 60 PB a day, about **5.5 Tbit/s** |
+| Views | 1 billion / 86,400 s ≈ 12,000/s |
+| Pieces | 75 per video and quality: 190M small files a day |
+
+(The time to encode is a guess. Measure it with your own preset.)
+
+**What follows from this**
+
+- Watching is a thousand times more traffic than uploading. The API must never carry it: signed links and a CDN.
+- Encoding is the biggest bill for computers, and it can be cut into pieces. So it is a queue with many workers.
+- Storage grows every day and never shrinks. Rarely watched videos don't need all qualities.
+
+## 3. Architecture
+
 ```mermaid
-flowchart LR
+flowchart TB
   C[browser: studio] -- "POST /v1/uploads<br/>PATCH chunks + Upload-Offset<br/>HEAD: how far?" --> API
   API -- "part file → source<br/>(SHA-256 checked)" --> FS[("storage<br/>sources/ videos/")]
   API -- "probe task" --> Q[("Postgres<br/>tasks + task_edges")]
@@ -36,34 +85,136 @@ flowchart LR
   W -- "every 2 s: move counts<br/>(batch id, exactly once)" --> Q
 ```
 
-## Run
+From file to picture:
 
-Needs Postgres, Redis (database `1`; keys are prefixed with the database name)
-and ffmpeg (`brew install ffmpeg`).
-
-```bash
-cd youtube
-bin/setup --skip-server
-bin/rails server           # :8112, the pages and the API
-bin/worker --threads 2     # in another terminal: encodes, and moves view counts
-bundle exec rspec          # with real ffmpeg, on 2-second test videos
-ruby script/demo.rb        # everything, while its parts are killed (port 8113)
+```mermaid
+sequenceDiagram
+  participant B as browser
+  participant A as API
+  participant P as Postgres
+  participant W as workers
+  participant F as storage
+  B->>A: a.mp4, 80 MB, its SHA-256
+  loop 8 MB at a time
+    B->>A: bytes from offset n
+    A->>F: write at n, fsync
+    A->>P: offset = n + 8 MB
+  end
+  A->>P: checksum is right: video + probe task (one transaction)
+  W->>P: take probe
+  W->>P: plan: 4 qualities × 20 pieces, audio, thumbnail
+  par many workers
+    W->>F: 240p pieces
+  and
+    W->>F: audio
+  end
+  W->>P: 240p joined: publish. It can be watched now
+  W->>F: 480p, 720p, 1080p follow
+  B->>A: play
+  A-->>B: signed link
+  B->>F: playlist, then piece after piece
 ```
 
-Open http://localhost:8112/studio.html, create a channel and upload a video; the
-home page lists public videos, and the watch page plays them with a quality
-picker. `/docs` shows the API (development only).
+## 4. API
 
-```bash
-curl -s localhost:8112/v1/users -H 'Content-Type: application/json' -d '{"name":"Ann"}'   # {"id":1,"name":"Ann","token":"yt_…"}
-curl -s localhost:8112/v1/uploads -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"filename\":\"a.mp4\",\"size\":$(stat -f%z a.mp4),\"sha256\":\"$(shasum -a 256 a.mp4 | cut -d' ' -f1)\",\"visibility\":\"public\"}"
-curl -s -X PATCH localhost:8112/v1/uploads/1 -H "Authorization: Bearer $TOKEN" \
-  -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary @a.mp4   # up to 8 MB per chunk
-curl -sI localhost:8112/v1/uploads/1 -H "Authorization: Bearer $TOKEN"     # Upload-Offset: how far the server got
+The contract is [`docs/openapi.yaml`](docs/openapi.yaml).
+
+| | | |
+|---|---|---|
+| `POST` | `/v1/users` | a channel. The token is shown once |
+| `POST` | `/v1/uploads` | name, size, SHA-256 |
+| `HEAD` | `/v1/uploads/:id` | how far did you get? |
+| `PATCH` | `/v1/uploads/:id` | bytes, from `Upload-Offset` on |
+| `DELETE` | `/v1/uploads/:id` | never mind |
+| `GET` | `/v1/videos`, `/v1/channels/:id/videos` | pages, with a cursor |
+| `GET`, `PATCH`, `DELETE` | `/v1/videos/:id` | |
+| `GET` | `/v1/videos/:id/play` | signed links for an hour |
+| `POST` | `/v1/videos/:id/views` | after 5 seconds of watching |
+| `GET` | `/media/:id/master.m3u8`, `/media/:id/720p/seg_00003.ts` | the CDN's part. No login, only the signature |
+
+| Status | Means | The client |
+|---|---|---|
+| `409 offset_mismatch` | you sent the wrong part | goes on from the `Upload-Offset` in the answer |
+| `409 not_ready` | still encoding | waits |
+| `413 too_large` | more than 2 GB, or a chunk over 8 MB | |
+| `422 checksum_mismatch` | what arrived isn't your file | starts over |
+| `403` on `/media` | the link is too old | asks `/play` again |
+
+## 5. Data model
+
+[The migration](db/migrate/):
+
+```mermaid
+erDiagram
+    users ||--o{ uploads : ""
+    users ||--o{ videos : ""
+    uploads ||--o| videos : becomes
+    videos ||--o{ renditions : "240p, 720p, audio"
+    renditions ||--o{ segments : "4 s each"
+    videos ||--o{ tasks : ""
+    tasks ||--o{ task_edges : "waits for"
+    uploads {
+        bigint size
+        string sha256
+        bigint offset "how far we are"
+        string state
+        timestamptz expires_at
+    }
+    videos {
+        string visibility "public, unlisted, private"
+        string state "processing, ready, failed, deleted"
+        bigint view_count
+    }
+    renditions {
+        string name
+        int bandwidth "peak, measured"
+        string state
+    }
+    tasks {
+        string kind
+        string state
+        int pending_deps "how many it still waits for"
+        int priority "240p first"
+        int attempts
+        string lease_owner "changes with every claim"
+        timestamptz lease_until
+    }
+    view_flushes {
+        uuid batch_id PK "already added"
+    }
 ```
 
-## Uploads that survive a broken connection
+| Index | Which question it answers |
+|---|---|
+| `tasks (priority, id) WHERE ready` | "what is next?" |
+| `tasks (lease_until) WHERE running` | "whose worker is gone?" |
+| `videos (created_at, id) WHERE ready AND public` | the feed |
+| `videos (user_id, created_at, id)` | a channel |
+| unique `videos (upload_id)` | one upload, one video |
+| `uploads (expires_at) WHERE uploading` | "which were forgotten?" |
+
+Files: `uploads/7.part` while it arrives, `sources/7.bin` when it's complete, and `videos/3/720p/seg_00003.ts`.
+
+The states of a task:
+
+```mermaid
+stateDiagram-v2
+    [*] --> waiting : depends on others
+    [*] --> ready
+    waiting --> ready : the last one it waited for is done
+    ready --> running : claimed, attempt + 1
+    running --> done
+    running --> ready : failed, again later
+    running --> running : lease ran out, somebody else has it
+    running --> failed : 3 attempts, or it can't work
+    waiting --> cancelled : the video failed or was deleted
+    ready --> cancelled
+    running --> cancelled
+```
+
+## 6. Deep dives
+
+### 6.1 Uploads that survive a broken connection
 
 Like [tus](https://tus.io): `POST` announces the file (name, size, SHA-256),
 `PATCH` sends bytes at an offset, `HEAD` says where to go on.
@@ -85,7 +236,7 @@ Like [tus](https://tus.io): `POST` announces the file (name, size, SHA-256),
   retried.
 - Uploads that nobody finishes expire after a day, and their part files go.
 
-## Encoding: a graph of tasks in Postgres
+### 6.2 Encoding: a graph of tasks in Postgres
 
 ```
 probe ──> thumbnail ───────────────────────────────┐
@@ -148,7 +299,10 @@ sequenceDiagram
 - **Deleting** a video hides it at once, cancels its tasks and schedules a purge
   a lease later, so tasks that were still running have stopped before the files go.
 
-### Segments that join up
+**A deadlock worth knowing.** Deleting a video locked the video and then its tasks. A task that finished locked itself and then the video. When both happened at once, Postgres killed one of them, and sometimes that was the user's delete. Now
+whoever changes several rows of a video locks the video first ([task_queue.rb](app/services/task_queue.rb)). One fixed order is all it takes.
+
+### 6.3 Segments that join up
 
 Encoding pieces separately is what makes it parallel, and the joins are where it
 goes wrong. Three things the demo and the specs found, each checked by decoding
@@ -169,7 +323,13 @@ every rendition with ffmpeg:
   gets it as a separate track (an HLS audio group), the way YouTube serves audio
   and video separately.
 
-### What ffmpeg may read
+And two things that no test pattern showed, but every phone does:
+
+- **Turned videos.** A phone held upright writes a lying picture and a note "turn by 90°". ffmpeg turns it by itself. We took width and height from the file as they were, so everybody in such a video was squashed.
+- **Sound that goes on after the last picture.** The pieces were planned from the length of the *file*. The last ones had no picture, came out empty, and the whole video failed. Now they're planned from the length of the
+  picture.
+
+### 6.4 What ffmpeg may read
 
 ffmpeg reads hundreds of formats, and some of them are trouble in an upload: an
 HLS or concat playlist can point at the server's own files, and plain text is read
@@ -177,7 +337,7 @@ as ANSI art video (the demo's text file was "a video, too short"). Every ffmpeg
 and ffprobe that opens an upload gets `-format_whitelist` with the containers
 cameras and editors write (mp4/mov, mkv/webm, avi, ts, flv).
 
-## Playing: HLS and signed links
+### 6.5 Playing: HLS and signed links
 
 `GET /v1/videos/:id/play` returns a master playlist link. The player (hls.js,
 or Safari natively) reads it, picks a rendition that fits the bandwidth, and
@@ -204,7 +364,7 @@ line up because every rendition is cut at the same times.
 - Private videos are for their owner; unlisted ones for whoever has the link;
   someone else's private video is `404`, not `403`.
 
-## View counts
+### 6.6 View counts
 
 A popular video gets thousands of views a second; that many `UPDATE`s of one row
 make it the bottleneck. The player sends a view after 5 seconds of playing (one
@@ -222,7 +382,7 @@ session counts once an hour):
 
 So `view_count` is a few seconds behind, and exact.
 
-## What the demo does
+### 6.7 What the demo does
 
 `ruby script/demo.rb` starts the API and three workers on `youtube_demo`, then:
 uploads a 30-second 720p video in 256 KB chunks and kills the API halfway (the
@@ -233,7 +393,21 @@ ready, that the frozen worker's late work was refused and the tasks taken over,
 decodes every rendition through the signed links with ffmpeg (no warnings
 allowed), and sends 600 views from 150 sessions at once (150 counted).
 
-## What a real one would do differently
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| The connection during an upload | ask with `HEAD`, go on from there |
+| The API dies in the middle of a chunk | the offset in Postgres is the truth, bytes after it are cut off |
+| The last byte arrives while the upload expires | both lock the row, and the first one wins |
+| A worker dies | its task is taken by another after 30 s at most |
+| A worker freezes and wakes up | its token is old. It may delete its own scratch file, nothing else |
+| A file crashes ffmpeg every time | given up after 3 attempts, the video is `failed` with the reason |
+| 1080p fails, the rest is fine | the video plays without it |
+| Redis is down | views aren't counted. Watching goes on |
+| Postgres is down | no uploads, no new plays. Whoever is watching goes on, the pieces need no database |
+
+## 8. Scaling further
 
 - **Object storage** (S3) instead of a directory: multipart uploads straight from
   the browser with presigned URLs, so the API never carries the bytes, and a
@@ -246,3 +420,57 @@ allowed), and sends 600 views from 150 sessions at once (150 counted).
   length.
 - **Content moderation and copyright matching** (fingerprints) before publishing.
 - **Recommendations, comments, search**: their own systems.
+
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| Queue in Postgres | task, video and result change in one transaction | thousands of tasks a second are the limit |
+| Many small tasks | one video uses many workers, little is lost when one dies | joining needs care |
+| Lowest quality first | it can be watched early | sharp pictures come later |
+| Signed links | a CDN can check them alone | a link works until it ends, also after "make private" |
+| Several qualities stored | players can switch | almost twice the storage of only the best |
+| No B-frames | joins without errors | about 10% bigger files |
+
+## 10. Questions to expect
+
+**Why cut into pieces *before* encoding?** An hour of video takes one machine an hour or more. In 900 pieces, 100 workers take minutes. And a dead worker loses one piece, not the hour.
+
+**Why HLS and not simply an MP4 file?** An MP4 has one quality. With pieces the player can change it every 4 seconds, and the CDN keeps small files that are easy to throw away.
+
+**How long should a piece be?** Short: quicker start and quicker changes. Long: better compression, fewer requests. 2 to 6 seconds is usual.
+
+**Why not upload straight to S3?** Better in production: the API only signs links. S3's multipart upload is the same idea: numbered parts, and asking which ones are there.
+
+**A video gets 10 million views in an hour. What breaks?** Not the video, it's in the CDN. The counter: 2,800 updates a second on one row. That's why views are collected and added every 2 seconds.
+
+**Would you use Kafka or SQS for the queue?** With millions of tasks a day of different length, a real queue is fine. The graph (what waits for what) still has to live somewhere, usually in a workflow engine. See [rides](../rides/README.md).
+
+## 11. Run
+
+Needs Postgres, Redis (database `1`; keys are prefixed with the database name)
+and ffmpeg (`brew install ffmpeg`).
+
+```bash
+cd youtube
+bin/setup --skip-server
+bin/rails server           # :8112, the pages and the API
+bin/worker --threads 2     # in another terminal: encodes, and moves view counts
+bundle exec rspec          # with real ffmpeg, on 2-second test videos
+ruby script/demo.rb        # everything, while its parts are killed (port 8113)
+```
+
+Open http://localhost:8112/studio.html, create a channel and upload a video; the
+home page lists public videos, and the watch page plays them with a quality
+picker. `/docs` shows the API (development only).
+
+```bash
+curl -s localhost:8112/v1/users -H 'Content-Type: application/json' -d '{"name":"Ann"}'   # {"id":1,"name":"Ann","token":"yt_…"}
+curl -s localhost:8112/v1/uploads -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"filename\":\"a.mp4\",\"size\":$(stat -f%z a.mp4),\"sha256\":\"$(shasum -a 256 a.mp4 | cut -d' ' -f1)\",\"visibility\":\"public\"}"
+curl -s -X PATCH localhost:8112/v1/uploads/1 -H "Authorization: Bearer $TOKEN" \
+  -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary @a.mp4   # up to 8 MB per chunk
+curl -sI localhost:8112/v1/uploads/1 -H "Authorization: Bearer $TOKEN"     # Upload-Offset: how far the server got
+```
+
+To read the code: [upload_writer.rb](app/services/upload_writer.rb), [task_queue.rb](app/services/task_queue.rb), [steps.rb](app/services/steps.rb), then [playlist.rb](app/services/playlist.rb).
