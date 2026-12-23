@@ -23,7 +23,7 @@ class VideosController < ApplicationController
   def update
     video = Video.find_owned!(params[:id], current_user)
     video.title = string_param(:title, max: 100, required: true).strip if params.key?(:title)
-    video.description = string_param(:description, max: 5000, required: true) if params.key?(:description)
+    video.description = string_param(:description, max: 5000).to_s if params.key?(:description)
     if params.key?(:visibility)
       invalid!("visibility must be one of #{Video::VISIBILITIES.join(', ')}") unless Video::VISIBILITIES.include?(params[:visibility])
       video.visibility = params[:visibility]

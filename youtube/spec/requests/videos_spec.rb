@@ -40,6 +40,13 @@ RSpec.describe "Videos", type: :request do
     expect(out).to eq("")
   end
 
+  it "lets the owner empty the description" do
+    video = ready_video
+    api_patch("/v1/videos/#{video.id}", { description: "Old" })
+    api_patch("/v1/videos/#{video.id}", { description: "" })
+    expect([ response.status, video.reload.description ]).to eq([ 200, "" ])
+  end
+
   it "deletes a video in the moment a task writes its result" do
     video = upload!
     probe = TaskQueue.claim("w")
