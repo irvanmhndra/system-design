@@ -1,0 +1,16 @@
+#!/usr/bin/env ruby
+# bin/broker ID PORT CONTROLLER_PORT DIRECTORY
+require "bundler/setup"
+require_relative "../lib/mini_kafka"
+
+id, port, controller, dir = ARGV
+abort "bin/broker ID PORT CONTROLLER_PORT DIRECTORY" unless dir
+begin
+  broker = MiniKafka::Broker.new(id.to_i, dir, port: port.to_i, controller: controller.to_i)
+rescue MiniKafka::Log::Damaged => e
+  abort "broker #{id} doesn't start: #{e.message}"
+end
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+broker.close

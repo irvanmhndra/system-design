@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# bin/controller PORT DIRECTORY
+require "bundler/setup"
+require_relative "../lib/mini_kafka"
+
+port, dir = ARGV
+abort "bin/controller PORT DIRECTORY" unless dir
+controller = MiniKafka::Controller.new(dir, port: port.to_i)
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+controller.close
