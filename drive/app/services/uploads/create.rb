@@ -44,7 +44,7 @@ module Uploads
       if node_id
         node = Access.node!(user, node_id, needs: "editor")
         raise AppError.new("not_a_file", "only files have versions", :unprocessable_content) unless node.file?
-        return { node_id: node.id, base_version: } if base_version.is_a?(Integer)
+        return { node_id: node.id, base_version: } if base_version.is_a?(Integer) && base_version.between?(0, 2**31 - 1)
 
         raise AppError.new("base_version_required", "say which version you edited (base_version)", :unprocessable_content)
       else

@@ -244,4 +244,10 @@ RSpec.describe "Uploads" do
       expect(response).to have_http_status(:not_found)
     end
   end
+
+  it "refuses a base_version that can't exist" do
+    file = new_file(ana, "v1")
+    start_upload(ana, "v2", node_id: file.id, base_version: 3_000_000_000)
+    expect(response).to have_http_status(:unprocessable_content)
+  end
 end
