@@ -1,0 +1,35 @@
+#!/usr/bin/env ruby
+# bin/media DIR: the real video the edges serve. Six one-minute test patterns, each in
+# every quality, cut into 4 s files. Titles take turns using them, so 121 titles cost
+# the disk of six. Constant bitrate (with filler), so a file weighs what its quality says.
+require "fileutils"
+require "zlib"
+require_relative "../lib/flix/catalog" # nothing else, so it runs before the rest is installed
+
+dir = ARGV[0] or abort "bin/media DIR"
+Flix::Catalog::CLIPS.times.map do |clip|
+  Thread.new do
+    out = File.join(dir, clip.to_s)
+    next if File.exist?(File.join(out, "done"))
+
+    FileUtils.rm_rf(out)
+    Flix::LADDER.each { |bitrate| FileUtils.mkdir_p(File.join(out, bitrate.to_s)) }
+    seconds = Flix::Catalog::SEGMENTS * Flix::SEGMENT
+    split = Flix::LADDER.size
+    graph = "[0:v]hue=h=#{clip * 60}:s=#{1 + (clip % 3) * 0.4},split=#{split}" + Array.new(split) { |i| "[s#{i}]" }.join + ";" +
+            Flix::HEIGHTS.each_with_index.map { |height, i| "[s#{i}]scale=-2:#{height}[v#{i}]" }.join(";")
+    outputs = Flix::LADDER.each_with_index.flat_map do |bitrate, i|
+      [ "-map", "[v#{i}]", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "#{bitrate}k", "-minrate", "#{bitrate}k", "-maxrate", "#{bitrate}k",
+        "-bufsize", "#{bitrate * 2}k", "-x264-params", "nal-hrd=cbr:force-cfr=1", "-g", (24 * Flix::SEGMENT).to_s, "-keyint_min", (24 * Flix::SEGMENT).to_s,
+        "-sc_threshold", "0", "-f", "hls", "-hls_time", Flix::SEGMENT.to_s, "-hls_playlist_type", "vod",
+        "-hls_segment_filename", File.join(out, bitrate.to_s, "%d.ts"), File.join(out, bitrate.to_s, "index.m3u8") ]
+    end
+    poster = [ "-map", "[p]", "-frames:v", "1", File.join(out, "poster.jpg") ]
+    graph += ";[0:v]hue=h=#{clip * 60}:s=#{1 + (clip % 3) * 0.4},scale=480:-2[p]"
+    ok = system("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=#{seconds}",
+                "-filter_complex", graph, *outputs, *poster)
+    abort "ffmpeg failed for clip #{clip}" unless ok
+    File.write(File.join(out, "done"), "")
+    puts "clip #{clip} ready"
+  end
+end.each(&:join)

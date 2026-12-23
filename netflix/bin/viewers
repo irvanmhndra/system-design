@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# bin/viewers CONTROL_URL [PER_REGION]
+require "bundler/setup"
+require_relative "../lib/flix"
+
+control, per_region = ARGV
+abort "bin/viewers CONTROL_URL [PER_REGION]" unless control
+viewers = Flix::Viewers.new(control, per_region: Integer(per_region || 4))
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+viewers.close

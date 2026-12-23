@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# bin/control PORT DIR MEDIA ORIGIN_URL EDGES      EDGES: name=region=url,...
+require "bundler/setup"
+require_relative "../lib/flix"
+
+port, dir, media, origin, edges = ARGV
+abort "bin/control PORT DIR MEDIA ORIGIN_URL EDGES" unless edges
+edges = edges.split(",").to_h { |entry| entry.split("=", 3).then { |name, region, url| [ name, { "region" => region, "url" => url } ] } }
+app = Flix::ControlApp.new(dir:, edges:, origin:, media:, night: Float(ENV.fetch("FLIX_NIGHT", 30)), sync: ENV["FLIX_SYNC"] != "0")
+at_exit { app.close }
+Flix::Http.serve(app, Integer(port), threads: 32)

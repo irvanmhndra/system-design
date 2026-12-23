@@ -1,0 +1,40 @@
+#!/usr/bin/env ruby
+# The origin, six edges (two in each region), the control plane with the site, and
+# pretend viewers. Whatever dies is started again 2 s later. Ctrl-C stops it.
+root = File.expand_path("..", __dir__)
+data = ENV.fetch("DATA_DIR", "data")
+media = ENV.fetch("MEDIA_DIR", "#{data}/media")
+system("bin/media", media, chdir: root) or abort "bin/media failed" unless File.exist?(File.join(root, media, "5", "done"))
+edges = %w[jakarta surabaya medan].flat_map { |region| [ 1, 2 ].map { |i| "#{region}-#{i}" } }.each_with_index.to_h { |name, i| [ name, 8302 + i ] }
+list = edges.map { |name, port| "#{name}=#{name.split('-').first}=http://127.0.0.1:#{port}" }.join(",")
+commands = { "origin" => "bin/edge origin - 8301 #{data}/origin #{media}" }
+edges.each { |name, port| commands[name] = "bin/edge #{name} #{name.split('-').first} #{port} #{data}/#{name} #{media}" }
+commands["control"] = "bin/control 8300 #{data}/control #{media} http://127.0.0.1:8301 #{list}"
+commands["viewers"] = "bin/viewers http://127.0.0.1:8300 #{ENV.fetch('VIEWERS', 4)}"
+
+$stdout.sync = true
+pids = {}
+stopping = false
+lock = Mutex.new
+threads = commands.map do |name, command|
+  Thread.new do
+    until stopping
+      pid = spawn(*command.split, chdir: root, pgroup: true)
+      lock.synchronize { pids[name] = pid }
+      puts "#{name.ljust(11)} process #{pid}: #{command}"
+      Process.wait(pid)
+      break if stopping
+
+      puts "#{name} stopped; starting it again in 2 s"
+      sleep 2
+    end
+  end
+end
+puts "http://localhost:8300"
+%w[INT TERM].each do |signal|
+  trap(signal) do
+    stopping = true
+    pids.each_value { |pid| Process.kill("CONT", pid) && Process.kill("TERM", pid) rescue nil }
+  end
+end
+threads.each(&:join)

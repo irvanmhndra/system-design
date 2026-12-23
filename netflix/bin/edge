@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# bin/edge NAME REGION PORT DIR MEDIA      NAME origin: holds everything, and is slow
+require "bundler/setup"
+require_relative "../lib/flix"
+
+name, region, port, dir, media = ARGV
+abort "bin/edge NAME REGION PORT DIR MEDIA" unless media
+origin = name == "origin"
+kbps = Integer(ENV.fetch(origin ? "FLIX_ORIGIN_KBPS" : "FLIX_EDGE_KBPS", origin ? 15_000 : 12_000))
+lock = Flix.lock(dir)
+app = Flix::EdgeApp.new(name, region:, dir:, media:, kbps:, capacity_kb: Integer(ENV.fetch("FLIX_EDGE_TITLES", 16)) * Flix::Catalog.title_kb)
+at_exit { app.close }
+Flix::Http.serve(app, Integer(port), threads: 64)
+lock.close
