@@ -1,0 +1,2 @@
+class SettlementLine < ApplicationRecord
+end

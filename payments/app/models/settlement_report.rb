@@ -1,0 +1,2 @@
+class SettlementReport < ApplicationRecord
+end
