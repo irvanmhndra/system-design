@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <h1>Search</h1>
+    <form id="form" class="box" role="search">
+      <input id="q" type="text" role="combobox" aria-expanded="false" aria-controls="list" aria-autocomplete="list" aria-label="Search"
+             autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="Try “coffee” or “how to”" autofocus>
+      <ul id="list" role="listbox" aria-label="Suggestions" hidden></ul>
+    </form>
+    <div class="row"><span id="info" class="muted"></span><button id="forget" type="button">Forget my searches</button></div>
+    <p id="result" role="status"></p>
+  </main>
+  <script src="/typeahead.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
