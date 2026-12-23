@@ -118,6 +118,31 @@ RSpec.describe "Twitter" do
       expect(bodies(timeline(alice))).to be_empty # ...but not shown
     end
 
+    # Runs the block at the worst moment: the rebuild has read Postgres, but the list isn't in Redis yet.
+    def during_rebuild
+      calls = 0
+      allow(RedisStore.client).to receive(:multi).and_wrap_original do |original, &block|
+        yield if (calls += 1) == 1
+        original.call(&block)
+      end
+    end
+
+    it "keeps a tweet that is posted while the timeline is being rebuilt" do
+      during_rebuild do
+        FanOutTweetJob.perform_now(User.find_by!(handle: "bob").tweets.create!(body: "just now").id)
+      end
+      timeline(alice)
+      expect(bodies(timeline(alice))).to eq([ "just now" ])
+    end
+
+    it "sees a follow that happens while the timeline is being rebuilt" do
+      carol = register("carol")
+      tweet(carol, "from carol")
+      during_rebuild { Follows.follow(User.find_by!(handle: "alice"), User.find_by!(handle: "carol")) }
+      timeline(alice)
+      expect(bodies(timeline(alice))).to eq([ "from carol" ])
+    end
+
     it "de-duplicates when a retried job pushes the same tweet twice" do
       timeline(alice)
       tweet(bob, "once")

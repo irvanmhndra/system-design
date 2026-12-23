@@ -13,6 +13,7 @@
 class HomeTimeline
   SIZE = 800 # Twitter keeps ~800 ids per timeline; older pages come from elsewhere
   TTL = 3.days.to_i # inactive users' timelines expire, so fan-out skips them
+  REBUILD_TRIES = 3
   SENTINEL = "0" # an empty Redis list doesn't exist; this keeps "rebuilt, but empty" cached
 
   def self.key(user_id) = "timeline:#{user_id}"
@@ -63,15 +64,33 @@ class HomeTimeline
 
   # Cache miss: recompute from Postgres (uses the tweets(user_id, id) index).
   # Celebrities are left out here too — they're always merged at read time.
+  #
+  # Between reading Postgres and writing the list, a tweet can be posted (its
+  # push finds no list and does nothing) or a follow can delete a list that isn't
+  # there yet. Both would stay missing for days. So: write, then read again. From
+  # the moment the list exists, pushes land in it; anything earlier is in the
+  # second read.
   def rebuild
-    authors = @user.followees.where(followers_count: ...User::CELEBRITY_THRESHOLD).pluck(:id) << @user.id
-    values = Tweet.where(user_id: authors).order(id: :desc).limit(SIZE).pluck(:id).map(&:to_s) << SENTINEL
-    RedisStore.client.multi do |m|
-      m.del(@key)
-      m.rpush(@key, values)
-      m.expire(@key, TTL)
+    values = recent_from_postgres
+    REBUILD_TRIES.times do
+      RedisStore.client.multi do |m|
+        m.del(@key)
+        m.rpush(@key, values)
+        m.expire(@key, TTL)
+      end
+      again = recent_from_postgres
+      break if again == values
+
+      values = again
     end
     values
+  end
+
+  def recent_from_postgres
+    ActiveRecord::Base.uncached do # Rails would answer the second read from the first one's result
+      authors = @user.followees.where(followers_count: ...User::CELEBRITY_THRESHOLD).pluck(:id) << @user.id
+      Tweet.where(user_id: authors).order(id: :desc).limit(SIZE).pluck(:id).map(&:to_s) << SENTINEL
+    end
   end
 
   def celebrity_tweet_ids(before, limit)
