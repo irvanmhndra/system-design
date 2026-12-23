@@ -20,6 +20,16 @@ RSpec.describe "The site" do
     expect(JSON.parse(File.read("#{@dir}/jakarta-2/titles.json"))).to include("t000") # after a crash it still has it
   end
 
+  it "stops when the disk is full, instead of copying the same title for ever" do
+    edge = site.urls["jakarta-1"]
+    site.ask("/fill", { "titles" => Flix::Catalog.titles.first(17), "sources" => { "origin" => site.urls["origin"] } }, on: edge)
+    site.until_true(20) { site.apps["jakarta-1"].edge.titles.size == 16 }
+    sleep 1.5 # the seventeenth
+    before = site.ask("/status", on: site.urls["origin"]).last["copied_kb"]
+    sleep 1
+    expect(site.ask("/status", on: site.urls["origin"]).last["copied_kb"]).to eq(before)
+  end
+
   it "gives a player a playlist with every quality from every source, and the files" do
     hold("t001")
     status, play = site.ask("/api/play/t001?profile=ana&region=jakarta&link=50000")

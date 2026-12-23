@@ -173,9 +173,9 @@ module Flix
         @filling = title
         source, = sources.find { |_, url| Http.get("#{url}/copy/#{title}", timeout: 5) }
         @lock.synchronize do
-          next @wanted -= [ title ] unless source # nobody has it tonight
+          # Nobody has it tonight, or there is no room: not again until the next plan.
+          next @wanted -= [ title ] unless source && @edge.place(title)
 
-          @edge.place(title)
           @filled[source] += Catalog.title_kb
         end
         @filling = nil
