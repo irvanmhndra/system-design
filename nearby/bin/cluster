@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# For development: a matcher and a city full of drivers.
+root = File.expand_path("..", __dir__)
+pids = %w[matcher simulate].map { |name| Process.spawn(File.join(root, "bin", name), chdir: root) }
+%w[TERM INT].each { |signal| trap(signal) { pids.each { |pid| Process.kill("TERM", pid) rescue nil } } }
+pids.each { |pid| Process.wait(pid) rescue nil }

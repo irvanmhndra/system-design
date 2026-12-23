@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nearby</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Nearby</h1>
+    <p id="numbers">Loading…</p>
+  </header>
+  <canvas id="map" aria-label="Map of the city with all drivers"></canvas>
+  <section>
+    <p id="status" role="status">Tap the map where you want to be picked up.</p>
+    <div class="row">
+      <button id="order" class="primary" disabled>Order a ride</button>
+      <button id="cancel" hidden>Cancel</button>
+      <label><input type="checkbox" id="cells" checked> Show the search</label>
+    </div>
+    <p id="error" role="alert"></p>
+  </section>
+  <ul id="legend">
+    <li><i class="free"></i>free driver</li><li><i class="busy"></i>driver with a trip</li><li><i class="wait"></i>rider who waits</li><li><i class="you"></i>you</li><li><i class="cell"></i>cells that were read</li>
+  </ul>
+</main>
+</body>
+</html>

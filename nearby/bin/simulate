@@ -1,0 +1,7 @@
+#!/usr/bin/env ruby
+# A city: 200 drivers who drive about, take trips or don't, and other riders.
+require_relative "../config/environment"
+
+$stdout.sync = true
+abort "only for development" unless Nearby.settings.demo
+Simulation.new(drivers: Integer(ENV.fetch("DRIVERS", 200))).run
