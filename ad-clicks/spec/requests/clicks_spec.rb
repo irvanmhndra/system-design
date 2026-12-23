@@ -17,6 +17,16 @@ RSpec.describe "POST /v1/clicks", type: :request do
     expect(Array.new(8) { |p| Pipeline.redis.call("XLEN", Pipeline.stream(p)) }.sum).to eq(2)
   end
 
+  it "takes clicks while Postgres is down: the list of ads just gets older" do
+    known = click
+    send_clicks(known)
+    AdDirectory.expire!
+    allow(Ad).to receive(:pluck).and_raise(ActiveRecord::ConnectionNotEstablished)
+    send_clicks(click)
+    expect(response).to have_http_status(:accepted)
+    expect(statuses).to eq(%w[accepted])
+  end
+
   it "says what's wrong with each click, and keeps the good ones" do
     send_clicks(
       click, { "click_id" => "nope" }, "not a click", click.merge("ad_id" => 999_999), click.merge("ad_id" => ad(1, owner: "Other").id),
