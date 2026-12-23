@@ -39,6 +39,21 @@ RSpec.describe "Logging service" do
                                        { "index" => 3, "reason" => "clock_skew" }, { "index" => 4, "reason" => "outside_retention" } ])
     end
 
+    it "stores what Postgres can't hold as text without the odd bytes, so one entry can't block its batch" do
+      ship(orders, [ log("fine"), log("nul \u0000 here", attributes: { "a\u0000" => [ "b\u0000" ] }, trace_id: "t\u0000") ])
+      flush
+      expect(LogEntry.pluck(:message)).to contain_exactly("fine", "nul  here")
+      expect(LogBuffer.backlog).to eq(0)
+    end
+
+    it "accepts lines that aren't valid UTF-8" do
+      post "/v1/logs", params: %({"level":"info","message":"caf\xE9"}\n).b,
+           headers: { "Authorization" => "Bearer #{orders}", "Content-Type" => "application/x-ndjson" }
+      expect(response).to have_http_status(:accepted)
+      flush
+      expect(LogEntry.pluck(:message)).to eq([ "caf\uFFFD" ])
+    end
+
     it "requires a valid API key" do
       ship("lk_nope", [ log("hi") ])
       expect(response).to have_http_status(:unauthorized)

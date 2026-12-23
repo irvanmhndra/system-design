@@ -39,6 +39,8 @@ module Logs
     def normalize(raw, service, now, window)
       return [ nil, "not_an_object" ] unless raw.is_a?(Hash)
 
+      raw = storable(raw)
+
       level = raw["level"].to_s.downcase
       return [ nil, "invalid_level" ] unless LogEntry::LEVELS.include?(level)
       return [ nil, "missing_message" ] if raw["message"].blank?
@@ -62,6 +64,18 @@ module Logs
       [ { event_id:, ts: ts.utc.iso8601(6), received_at: now.utc.iso8601(6), service:, level:,
           message: raw["message"].to_s[0, MAX_MESSAGE], trace_id: raw["trace_id"].presence&.to_s&.[](0, 64),
           host: raw["host"].presence&.to_s&.[](0, 255), attrs: attributes }, nil ]
+    end
+
+    # Postgres can't store NUL in text, and rejects bytes that aren't UTF-8. Such an entry
+    # would fail the INSERT of its whole batch, and again on every retry (a "poison
+    # message"), so it's cleaned before it enters the buffer.
+    def storable(value)
+      case value
+      when String then value.scrub("\uFFFD").delete("\u0000")
+      when Hash then value.to_h { |k, v| [ storable(k.to_s), storable(v) ] }
+      when Array then value.map { storable(it) }
+      else value
+      end
     end
   end
 end
