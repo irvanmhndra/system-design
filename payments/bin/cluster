@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# The fake provider and a worker, for development. Ctrl-C stops both.
+Dir.chdir(File.expand_path("..", __dir__))
+pids = [ "bin/provider", "bin/worker" ].map { |command| Process.spawn(command) }
+%w[INT TERM].each do |signal|
+  trap(signal) do
+    pids.each do |pid|
+      Process.kill("TERM", pid)
+    rescue Errno::ESRCH
+      nil
+    end
+  end
+end
+pids.each { |pid| Process.wait(pid) }

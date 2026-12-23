@@ -1,0 +1,4 @@
+#!/usr/bin/env ruby
+# Finishes payments, sends webhooks, releases balances, reads settlement reports.
+require_relative "../config/environment"
+Worker.new.run
