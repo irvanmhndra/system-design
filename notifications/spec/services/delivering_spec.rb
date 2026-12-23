@@ -45,6 +45,17 @@ RSpec.describe DeliverJob do
       expect(messages.count).to eq(1)
     end
 
+    it "remembers an unanswered call, also when the same provider then says it's down" do
+      break_provider("textly", "timeout") # it did arrive
+      notify(login_code, data: { "code" => "123" })
+      run_jobs
+      break_provider("textly", "down")
+      travel_to(30.seconds.from_now) { tick } # a clear "no", but about the second try only
+      5.times { Breaker.failed("textly") }
+      travel_to(1.minute.from_now) { tick }
+      expect(messages.pluck(:provider)).to eq([ "textly" ])
+    end
+
     it "doesn't retry an address that doesn't exist" do
       ana.update!(email: "invalid@example.com")
       delivery = notify(template("mail"))

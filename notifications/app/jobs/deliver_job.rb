@@ -57,7 +57,9 @@ class DeliverJob
     finish(status: "bounced", reason: e.message)
   rescue Providers::Unavailable => e
     Breaker.failed(provider)
-    retry_later(e, provider: nil)
+    # This try didn't arrive. An earlier one without an answer may have, and
+    # @delivery.provider still says so: then no other provider may send it.
+    retry_later(e, provider: @delivery.provider)
   rescue Providers::Unknown => e
     Breaker.failed(provider)
     retry_later(e, provider:)
