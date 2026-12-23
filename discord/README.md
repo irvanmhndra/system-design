@@ -4,6 +4,10 @@ A runnable, backend-only learning project: servers (called **guilds**), channels
 roles, ordered messages, WebSockets, presence, typing, unread counts, search,
 and offline @mention inboxes. Rust + Axum + PostgreSQL + Redis. Default port **8099**.
 
+**Start with [the design](docs/design.md)**: requirements, estimates, diagrams, the data model,
+failures, trade-offs and interview questions. The endpoints and the reconnect protocol are
+in [api.md](docs/api.md). This page is about running it and finding your way in the code.
+
 The interesting question is not how to accept a WebSocket. It is how to reconcile
 durable history with a live connection that can disappear at any moment.
 
@@ -67,8 +71,7 @@ On Unix, SIGTERM also drains HTTP requests and closes sockets with a resync hint
 | How does an offline user find a mention? | [`notifications`](src/notifications.rs) are durable and unique per recipient/message, with at most 20 explicit recipients. |
 | How does search avoid a full application-side scan? | A generated `tsvector` and GIN index; permission-scoped, parameterized PostgreSQL queries. |
 
-Read [the system design](docs/design.md), then [the API and WebSocket contract](docs/api.md).
-These describe this teaching implementation; they do not claim to reproduce Discord's private architecture.
+The documents describe this teaching implementation; they do not claim to reproduce Discord's private architecture.
 
 ## Tests
 

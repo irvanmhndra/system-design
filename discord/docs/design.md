@@ -1,5 +1,21 @@
 # Design Discord's text messaging backend
 
+**In one minute:** posting a message is one PostgreSQL transaction that locks the
+channel, takes the next number, and saves the message together with a note "still to
+be announced" (the outbox). A worker announces it through Redis to every server, and
+those push it to the open WebSockets. Live delivery may lose or repeat messages; the
+numbers let a client notice a gap and fetch the missing part from history.
+
+Contents: [requirements](#1-requirements-and-consistency) ·
+[estimates](#2-estimate-before-choosing-infrastructure) ·
+[architecture](#3-current-architecture) · [data model](#4-data-model-and-access-patterns) ·
+[writing](#5-write-path-and-concurrency) · [outbox](#6-outbox-what-is-and-isnt-guaranteed) ·
+[reconnecting](#7-reconnect-gaps-and-backpressure) ·
+[presence and mentions](#8-presence-typing-unread-and-notifications) · [search](#9-search) ·
+[failures](#10-failure-matrix) · [scaling](#11-evolution-to-a-larger-system) ·
+[trade-offs](#12-trade-offs) · [questions](#13-questions-to-expect) ·
+[exercises](#14-exercises). The endpoints are in [api.md](api.md).
+
 ## 1. Requirements and consistency
 
 Users create guilds, manage roles, create channels, post text, read history and
@@ -57,6 +73,64 @@ There is no separate broker deployment or coordinator to operate in the demo.
 
 ## 4. Data model and access patterns
 
+```mermaid
+erDiagram
+  users ||--o{ members : "belongs to guilds"
+  guilds ||--o{ members : has
+  guilds ||--o{ channels : has
+  channels ||--o{ messages : holds
+  users ||--o{ messages : writes
+  channels ||--o{ read_cursors : "read up to"
+  users ||--o{ read_cursors : has
+  messages ||--o{ notifications : mentions
+  users ||--o{ notifications : receives
+  users {
+    uuid id PK
+    text handle UK
+    text token_hash UK
+  }
+  guilds {
+    uuid id PK
+    text name
+    uuid owner_id FK
+  }
+  members {
+    uuid guild_id PK
+    uuid user_id PK
+    text role "admin, member, viewer"
+  }
+  channels {
+    uuid id PK
+    uuid guild_id FK
+    text name
+    bigint last_seq "the channel's counter"
+  }
+  messages {
+    uuid channel_id PK
+    bigint seq PK "1, 2, 3 … in this channel"
+    uuid author_id FK
+    uuid client_nonce "unique with channel and author"
+    text body
+    tsvector search_document
+  }
+  read_cursors {
+    uuid channel_id PK
+    uuid user_id PK
+    bigint last_read_seq
+  }
+  notifications {
+    bigint id PK
+    uuid user_id FK
+    uuid channel_id FK
+    bigint message_seq FK
+    timestamptz read_at
+  }
+  outbox {
+    bigint id PK
+    jsonb payload "deleted once published"
+  }
+```
+
 | Table / Redis key | Key or index | Purpose |
 |---|---|---|
 | users | UUID PK; unique handle; unique token hash | Authentication and mention resolution |
@@ -77,7 +151,45 @@ All bigint identifiers, sequences and unread counts are JSON strings so JavaScri
 clients can use `BigInt` without precision loss. UUIDs identify users, guilds,
 channels and client requests; UUID order is not used as message order.
 
+### Why a number per channel?
+
+| Order by | Problem |
+|---|---|
+| Time | two servers' clocks differ, and two messages can have the same time |
+| One global counter | every channel in the world waits for the same lock |
+| Snowflake ids | sortable, but 1007 after 1003 doesn't tell you whether 1005 is missing |
+| **1, 2, 3 … per channel** (used here) | each channel has one writer at a time |
+
+The last one buys three things: an order everybody agrees on, a way to *see* a gap
+(41, 42, 44), and unread counts by subtraction. The real Discord uses Snowflake ids and
+accepts less exact unread counts, because its largest channels can't take a lock per post.
+
 ## 5. Write path and concurrency
+
+```mermaid
+sequenceDiagram
+  participant A as Alice
+  participant S as Server 1
+  participant P as PostgreSQL
+  participant W as Outbox publisher
+  participant R as Redis
+  participant G as Server 2
+  participant B as Bob
+  A->>S: POST message, client_nonce
+  S->>P: BEGIN, check role, lock the channel
+  S->>P: last_seq = 42, insert message 42, mentions, outbox
+  S->>P: COMMIT
+  S-->>A: 201 seq 42
+  W->>P: oldest outbox rows
+  W->>R: PUBLISH message 42
+  R-->>S: message 42
+  R-->>G: message 42
+  G-->>B: WebSocket: message.created 42
+  W->>P: delete the outbox row, COMMIT
+```
+
+Alice's answer doesn't wait for Bob's delivery. Everything after her `201` can fail and be
+repeated without losing the message.
 
 1. Hash the bearer token and find the user.
 2. Begin a transaction; lock the member row `FOR SHARE`, checking post permission.
@@ -124,6 +236,25 @@ delivery acknowledgement and does not prove that any client saw the message.
 Offline recovery always reads PostgreSQL; outbox retries alone cannot solve it.
 
 ## 7. Reconnect, gaps and backpressure
+
+```mermaid
+sequenceDiagram
+  participant B as Bob's client, has seen up to 40
+  participant G as Server
+  participant P as PostgreSQL
+  Note over B: the train leaves the tunnel
+  B->>G: open the WebSocket
+  G->>G: start buffering live events
+  G->>P: last_seq of the channel
+  G-->>B: ready, last_seq 42
+  G-->>B: message 43 (live, kept aside)
+  B->>G: GET messages?after=40
+  G-->>B: 41, 42, 43
+  Note over B: show 41, 42, 43 once,<br/>43 came both ways
+```
+
+The order of the first two steps matters. Reading `last_seq` first and subscribing after
+would lose a message posted between the two, and nobody would notice.
 
 Subscribe to the gateway's bounded event buffer before reading the current
 `last_seq`. Send that high-water mark in `ready`. The client buffers live messages
@@ -234,7 +365,44 @@ event authorized just before a concurrent revoke may already be in flight.
    sequencers from accepting divergent histories. Global strict ordering has a
    latency cost; merely adding geo replicas does not solve it.
 
-## 12. Exercises and interview prompts
+## 12. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| Lock the channel for each post | exact order, no duplicates, no gaps | one channel takes one post at a time; the rate check in Redis also happens under this lock |
+| Outbox and publisher | no message is saved but never announced | up to 100 ms of delay, and possible repeats |
+| Redis Pub/Sub | simple and fast | no memory: whoever is away gets nothing, so history has to fill in |
+| Every server gets every event | no routing to manage | traffic grows with servers × messages |
+| Permissions checked for each event | a removed member stops seeing messages at once | a query for every socket and message |
+| Text can't be changed | unread = `last_seq - last_read_seq` | editing and deleting need a new design |
+
+The [load result](local-load-result.json) shows the first row: 8 writers in one channel had
+about 1,070 messages a second accepted, and in a channel each about 2,260 (one short run
+on a laptop, debug build).
+
+## 13. Questions to expect
+
+**Why not send the message straight to Redis after saving it?** The server can die between the
+two. The message is then in the history, but nobody online sees it until something else makes
+them look. The outbox closes that hole.
+
+**Why not just poll?** Two million clients asking every second is two million requests a second,
+nearly all answered with "nothing new". And messages would still be half a second late.
+
+**Is a message delivered exactly once?** No, and no network can promise it. It is *stored* once, thanks to the
+nonce; it may be *delivered* more than once; and it is *shown* once, because the client recognises `(channel, seq)`.
+
+**How do two servers show the same person as online?** Presence is in Redis, not in a server's memory: one entry per
+connection with the time of its last sign of life. The person is online while any entry is fresh.
+
+**A channel has 100,000 people online. What breaks?** Sending: one message becomes 100,000 writes to sockets, and
+as many permission checks. Remember roles per server for a few seconds, group sockets by channel, and send
+through a second layer of servers. Typing signals are dropped first.
+
+**Which message was the last one read on my other phone?** Reading positions are on the server and only move
+forward (`GREATEST`), so a slow phone can't mark messages unread again.
+
+## 14. Exercises
 
 - Start a second gateway on port 8100 using the same URLs. Connect through it
   and send through port 8099. Explain why load-balancer stickiness isn't needed
