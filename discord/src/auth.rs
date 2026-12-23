@@ -38,6 +38,11 @@ pub fn validate_text(value: &str, max: usize) -> Result<()> {
     if value.trim().is_empty() || value.chars().count() > max {
         return Err(ApiError::invalid("text is empty or too long"));
     }
+    // Valid in JSON, impossible in a PostgreSQL text column. Refused here, or the
+    // failed insert would answer 503 "retry later" to a request that can never work.
+    if value.contains('\0') {
+        return Err(ApiError::invalid("text must not contain NUL"));
+    }
     Ok(())
 }
 
@@ -49,5 +54,9 @@ mod tests {
         assert!(validate_text(&"🦀".repeat(2000), 2000).is_ok());
         assert!(validate_text(&"🦀".repeat(2001), 2000).is_err());
         assert!(validate_text(" \n ", 2000).is_err());
+    }
+    #[test]
+    fn nul_is_refused_because_postgres_cannot_store_it() {
+        assert!(validate_text("a\0b", 2000).is_err());
     }
 }

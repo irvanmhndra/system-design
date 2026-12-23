@@ -59,7 +59,7 @@ times out or returns a retryable 5xx. Never generate a fresh nonce merely becaus
 you did not receive a response. The same author/channel/nonce with a different
 body returns 409. A viewer receives 403, including on retries after demotion.
 
-Bodies are 1–2,000 Unicode scalar values, cannot be all whitespace, and preserve
+Bodies are 1–2,000 Unicode scalar values, cannot be all whitespace or contain NUL, and preserve
 their original spacing. New accepted attempts are limited to 60/user per
 60-second window. Retrying an existing message does not consume quota. Failed
 transactions after rate-limit accounting can consume quota, but not sequences.
