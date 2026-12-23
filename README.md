@@ -24,6 +24,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`rate-limiter/`](rate-limiter/README.md) | "Design a rate limiter" | five algorithms in one atomic Lua script, several rules that count all or nothing, tokens taken in advance and refusals from memory to spare Redis, a decision for each rule for when Redis is away, addresses that can't be made up; a page that shows the algorithms side by side | 8120 |
 | [`nearby/`](nearby/README.md) | "Design Uber" / "find drivers nearby" | geohash cells in Redis and a quadtree, both checked against looking at everybody, places that may be lost and trips that may not, one driver never for two riders, matching everybody at once instead of one by one; a live map of a simulated city | 8130 |
 | [`order-book/`](order-book/README.md) | "Design a stock exchange" | price-time priority, one thread instead of locks, a journal that is written before anything happens, thousands of orders sharing one fsync, the same state again after every crash, snapshots beside the running exchange; plain Ruby, a page to trade on | 8140 |
+| [`mini-kafka/`](mini-kafka/README.md) | "Design Kafka" | partitions copied to three brokers, in-sync replicas and epochs, a controller that picks leaders, producers that may send twice, consumer groups that share partitions, all of it while brokers die and freeze; plain Ruby, a page to watch | 8150 |
 | [`discord/`](discord/README.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
 
 The ride-hailing / food-delivery / payments answers live in
@@ -42,7 +43,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks, youtube, autocomplete, rate-limiter and nearby `1` (keys have a prefix, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, web-crawler, docs-collab and payments need only Postgres; kv-store and order-book need neither. Several apps share test database `13`, so don't run their specs at the same time.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks, youtube, autocomplete, rate-limiter and nearby `1` (keys have a prefix, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, web-crawler, docs-collab and payments need only Postgres; kv-store, order-book and mini-kafka need neither. Several apps share test database `13`, so don't run their specs at the same time.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
