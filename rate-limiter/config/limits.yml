@@ -1,0 +1,51 @@
+# Who may do what how often. Read again when it changes, no restart needed; a file
+# with a mistake is refused and the rules before it stay.
+#
+#   for        controller#action, a list of them, or "*" for everything
+#   by         caller   the API key when we know it, otherwise the address
+#              ip       the address (for IPv6 the /64, which is one customer)
+#              account  the email that somebody tries to log in with
+#              everyone one counter for all
+#   limit/per  so many in this time
+#   algorithm  token_bucket, sliding_window, sliding_log, fixed_window, concurrency
+#   burst      token_bucket: how many at once, when somebody was quiet (default: limit)
+#   cost       what one request counts for (default 1)
+#   plans      other numbers for callers with a plan
+#   without_redis  allow, deny, or local: every process counts for itself
+#   shadow     true: only count and log what it would have refused
+#   lease      token_bucket: take this many at a time from Redis, spend them here
+rules:
+  # The same limit four times, to compare the algorithms (see the page).
+  - { name: demo-fixed-window, for: demo#fixed_window, by: caller, algorithm: fixed_window, limit: 10, per: 10s }
+  - { name: demo-sliding-log, for: demo#sliding_log, by: caller, algorithm: sliding_log, limit: 10, per: 10s }
+  - { name: demo-sliding-window, for: demo#sliding_window, by: caller, algorithm: sliding_window, limit: 10, per: 10s }
+  - { name: demo-token-bucket, for: demo#token_bucket, by: caller, algorithm: token_bucket, limit: 10, per: 10s }
+
+  # An API with plans, and one lid for everybody together.
+  - name: search
+    for: demo#search
+    by: caller
+    algorithm: token_bucket
+    limit: 60
+    per: 1m
+    burst: 20
+    plans:
+      free: { limit: 120, burst: 30 }
+      pro: { limit: 6000, burst: 500 }
+    without_redis: local
+  - { name: search-everyone, for: demo#search, by: everyone, algorithm: token_bucket, limit: 2000, per: 1s, lease: 50, without_redis: allow }
+
+  # Guessing passwords: one address with many accounts, and many addresses with
+  # one account. Without Redis nobody gets in; that is the smaller damage here.
+  - { name: login-ip, for: demo#login, by: ip, algorithm: sliding_window, limit: 20, per: 1m, without_redis: deny }
+  - { name: login-account, for: demo#login, by: account, algorithm: sliding_log, limit: 5, per: 15m, without_redis: deny }
+
+  # A slow report: not how often, but how many at the same time.
+  - { name: report-running, for: demo#report, by: caller, algorithm: concurrency, limit: 2, per: 30s }
+  # Tried out before it refuses anybody.
+  - { name: report-daily, for: demo#report, by: caller, algorithm: sliding_window, limit: 5, per: 1h, cost: 1, shadow: true }
+
+# API keys of the demo. A real one keeps digests of keys in its database.
+callers:
+  demo-free: { id: ann, plan: free }
+  demo-pro: { id: bob, plan: pro }
