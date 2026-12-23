@@ -8,8 +8,9 @@ class Upload < ApplicationRecord
   # Uploads nobody finished take disk space; they go after a day.
   def self.expire!
     where(state: "uploading").where(expires_at: ...Time.current).find_each do |upload|
-      FileUtils.rm_f(upload.part_path)
-      upload.update!(state: "expired")
+      # The last byte may arrive right now: under the lock, look again.
+      expired = upload.with_lock { upload.state == "uploading" && upload.update!(state: "expired") }
+      FileUtils.rm_f(upload.part_path) if expired
     end
   end
 end

@@ -121,6 +121,25 @@ RSpec.describe "Resumable uploads", type: :request do
     expect(failure).to eq([ 401, "unauthorized" ])
   end
 
+  it "doesn't expire in the moment its last byte arrives" do
+    upload = user.uploads.create!(filename: "a.mp4", size: 1, sha256: "0" * 64, expires_at: 1.minute.ago)
+    held = Queue.new
+    last_chunk = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        Upload.transaction do
+          Upload.lock.find(upload.id)
+          held << true
+          sleep 0.3
+          Upload.where(id: upload.id).update_all(state: "complete")
+        end
+      end
+    end
+    held.pop
+    Upload.expire!
+    last_chunk.join
+    expect(upload.reload.state).to eq("complete")
+  end
+
   it "can be aborted, and expires when forgotten" do
     start
     first = json["id"]
