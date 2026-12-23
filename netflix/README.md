@@ -62,15 +62,17 @@ Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [archi
 
 ```mermaid
 flowchart TB
-  B[browser or pretend viewer] -- "home, search, play, where I stopped" --> C[control plane]
-  B -- "every 3 s: where should I be?" --> C
-  B -- "video files" --> E1[edge jakarta-1]
-  B -. "when that one fails" .-> E2[edge jakarta-2]
-  B -. "last resort" .-> O[origin: everything, slow]
-  C -- "every 0.5 s: what do you hold, how busy?" --> E1 & E2
-  C -- "at night: hold these 16 titles" --> E1 & E2
-  E1 <-- "copy from a neighbour first" --> E2
-  O -- "copy" --> E1 & E2
+  B[browser or pretend viewer]
+  C[control plane]
+  subgraph region [Jakarta]
+    E1[edge jakarta-1] <-- "copy from a neighbour first" --> E2[edge jakarta-2]
+  end
+  O[origin: everything, slow]
+  B -- "home, search, play<br>every 3 s: where should I be?" --> C
+  B -- "video files<br>from the other edge when one fails" --> region
+  C -- "every 0.5 s: what do you hold, how busy?<br>at night: hold these 16 titles" --> region
+  O -- "copy at night" --> region
+  O -. "last resort" .-> B
 ```
 
 Pressing play, and an edge that dies:
