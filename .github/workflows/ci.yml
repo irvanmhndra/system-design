@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [ url-shortener, twitter, hotel-reservation, logging-service, jira, drive, notifications, ticketmaster, web-crawler, docs-collab, ad-clicks ]
+        app: [ url-shortener, twitter, hotel-reservation, logging-service, jira, drive, notifications, ticketmaster, web-crawler, docs-collab, ad-clicks, youtube ]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,6 +36,8 @@ jobs:
         with:
           bundler-cache: true
           working-directory: ${{ matrix.app }}
+      - if: matrix.app == 'youtube'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: bin/brakeman --no-pager
       - run: bin/bundler-audit
       - run: bin/rubocop -f github
