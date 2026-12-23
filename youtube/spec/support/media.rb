@@ -15,6 +15,12 @@ module TestVideos
   def self.with_audio = make("spec-audio.mp4", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
                              "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest")
   def self.silent = make("spec-silent.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+
+  # As phones film upright: the picture lies on its side, with a note to turn it.
+  def self.upright = make("spec-upright.mp4", "-display_rotation", "90", "-i", silent, "-c", "copy")
+  # The music goes on after the last picture.
+  def self.long_music = make("spec-music.mp4", "-f", "lavfi", "-t", "2", "-i", "testsrc2=size=320x240:rate=24", "-f", "lavfi", "-t", "5", "-i", "sine=frequency=440:sample_rate=48000",
+                             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac")
 end
 
 RSpec.configure do |config|

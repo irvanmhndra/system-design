@@ -40,6 +40,17 @@ RSpec.describe "Videos", type: :request do
     expect(out).to eq("")
   end
 
+  it "keeps a video upright that a phone filmed upright" do
+    video = ready_video(path: TestVideos.upright)
+    expect(video.slice(:width, :height)).to eq("width" => 240, "height" => 320)
+    expect(video.renditions.pictures.order(:height).pluck(:width, :height).first).to eq([ 180, 240 ])
+  end
+
+  it "takes a video whose sound is longer than its picture" do
+    video = ready_video(path: TestVideos.long_music)
+    expect([ video.state, video.error ]).to eq([ "ready", nil ])
+  end
+
   it "lets the owner empty the description" do
     video = ready_video
     api_patch("/v1/videos/#{video.id}", { description: "Old" })

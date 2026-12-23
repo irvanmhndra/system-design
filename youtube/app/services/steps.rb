@@ -72,7 +72,16 @@ module Steps
       raise TaskQueue::Permanent, "the video is too short" if duration_ms < 500
       raise TaskQueue::Permanent, "the video is longer than #{Media.settings.max_duration_seconds / 60} minutes" if duration_ms > Media.settings.max_duration_seconds * 1000
 
-      { "duration_ms" => duration_ms, "width" => picture["width"], "height" => picture["height"], "audio" => streams.any? { |s| s["codec_type"] == "audio" } }
+      # Sound may go on after the last picture. Pieces without a picture can't be encoded.
+      picture_ms = [ (Float(picture["duration"] || 0) * 1000).floor, duration_ms ].min
+      picture_ms = duration_ms unless picture_ms.positive? # some containers don't say
+      width, height = picture.values_at("width", "height")
+      # Phones film lying down and add a note to turn it. ffmpeg turns it by itself, so
+      # with the numbers as they are, everybody would be squashed.
+      turned = Array(picture["side_data_list"]).filter_map { |data| data["rotation"] }.first.to_i % 180 != 0
+      width, height = height, width if turned
+
+      { "duration_ms" => duration_ms, "picture_ms" => picture_ms, "width" => width, "height" => height, "audio" => streams.any? { |s| s["codec_type"] == "audio" } }
     rescue Ffmpeg::Failed
       raise TaskQueue::Permanent, "the file isn't a video ffprobe can read"
     rescue JSON::ParserError, ArgumentError, TypeError
@@ -83,7 +92,7 @@ module Steps
       video.update!(duration_ms: info["duration_ms"], width: info["width"], height: info["height"], has_audio: info["audio"])
       # Never larger than the upload; the smallest always.
       chosen = Media.settings.renditions.select { |r| r.height <= info["height"] }.presence || [ Media.settings.renditions.first ]
-      pieces = Media.segments(info["duration_ms"])
+      pieces = Media.segments(info["picture_ms"])
 
       thumbnail = add("thumbnail", priority: 0)
       before_publish = [ thumbnail ]
