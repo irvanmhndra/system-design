@@ -1,0 +1,2 @@
+class TaskEdge < ApplicationRecord
+end
