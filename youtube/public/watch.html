@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch</title><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header><a class="brand" href="/">▶ Videos</a><a href="/studio.html">Studio</a><span class="who"></span></header>
+  <main>
+    <video id="player" controls playsinline></video>
+    <h1 id="title"></h1>
+    <div class="bar">
+      <span id="meta" class="muted"></span>
+      <label>Quality <select id="quality"><option value="-1">Auto</option></select></label>
+      <span id="level" class="pill" title="The rendition playing now"></span>
+    </div>
+    <p id="description" class="muted" style="white-space: pre-wrap"></p>
+    <p id="message" class="empty" hidden></p>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>
+  <script src="/app.js"></script>
+  <script>
+    const id = new URLSearchParams(location.search).get("v");
+    const player = document.getElementById("player"), quality = document.getElementById("quality"), level = document.getElementById("level");
+    const show = (text) => { const m = document.getElementById("message"); m.textContent = text; m.hidden = false; player.hidden = true; document.querySelector(".bar").hidden = true; };
+    // One id per browser: the server counts a view once per session and hour.
+    const session = localStorage.getItem("session") || (localStorage.setItem("session", crypto.randomUUID()), localStorage.getItem("session"));
+
+    async function start() {
+      await App.header();
+      if (!id) return show("No video chosen.");
+      let video, play;
+      try {
+        video = (await App.api(`/v1/videos/${encodeURIComponent(id)}`)).data;
+      } catch (e) { return show(e.status === 404 ? "This video isn't available." : `Couldn't load the video: ${e.message}`); }
+      document.title = video.title;
+      document.getElementById("title").textContent = video.title;
+      document.getElementById("description").textContent = video.description;
+      document.getElementById("meta").textContent = `${video.channel.name} · ${App.views(video.view_count)}`;
+      if (video.state !== "ready") return show(video.state === "processing" ? "This video is still processing. Come back in a minute." : `This video is ${video.state}${video.error ? `: ${video.error}` : ""}.`);
+      try { play = (await App.api(`/v1/videos/${video.id}/play`)).data; } catch (e) { return show(`Couldn't start the video: ${e.message}`); }
+      player.poster = play.thumbnail_url;
+
+      if (window.Hls?.isSupported()) {
+        const hls = new Hls();
+        hls.loadSource(play.master_url);
+        hls.attachMedia(player);
+        hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+          data.levels.forEach((l, i) => quality.append(App.el("option", { value: i }, `${l.height}p`)));
+        });
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => { const l = hls.levels[data.level]; level.textContent = `${l.height}p · ${Math.round(l.bitrate / 1000)} kb/s`; });
+        hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) show(`Playback failed: ${data.details}`); });
+        quality.onchange = () => { hls.currentLevel = Number(quality.value); };
+        window.hls = hls;
+      } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
+        player.src = play.master_url; // Safari plays HLS itself
+        quality.parentElement.hidden = true;
+      } else {
+        return show("This browser can't play HLS.");
+      }
+
+      // A view is 5 seconds of playing, not a page load.
+      let watched = 0, last = null, sent = false;
+      player.addEventListener("timeupdate", async () => {
+        if (last !== null && !player.paused) watched += Math.max(0, Math.min(player.currentTime - last, 1));
+        last = player.currentTime;
+        if (!sent && watched >= 5) {
+          sent = true;
+          try { await App.api(`/v1/videos/${video.id}/views`, { method: "POST", body: { session_id: session } }); } catch (e) { sent = false; }
+        }
+      });
+    }
+    start();
+  </script>
+</body>
+</html>

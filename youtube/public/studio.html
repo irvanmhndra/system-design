@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio</title><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header><a class="brand" href="/">▶ Videos</a><a href="/studio.html">Studio</a><span class="who"></span></header>
+  <main>
+    <section id="signin" hidden>
+      <h1>Your channel</h1>
+      <form id="signup">
+        <label>Channel name <input id="name" required maxlength="50"></label>
+        <div><button class="primary">Create a channel</button></div>
+      </form>
+      <p class="muted">Or use a token you already have:</p>
+      <form id="use-token">
+        <label>Token <input id="token" required></label>
+        <div><button>Use this token</button></div>
+      </form>
+      <p id="signin-error" class="error"></p>
+    </section>
+
+    <section id="studio" hidden>
+      <div class="bar"><h1 id="channel"></h1><button id="signout">Sign out</button></div>
+      <p id="new-token" class="panel" hidden></p>
+      <h2>Upload a video</h2>
+      <form id="upload">
+        <input type="file" id="file" accept="video/*" required>
+        <label>Title <input id="title" maxlength="100" placeholder="The file name"></label>
+        <label>Visibility <select id="visibility"><option>public</option><option>unlisted</option><option selected>private</option></select></label>
+        <div class="bar"><button id="start" class="primary">Upload</button><button id="pause" type="button" disabled>Pause</button></div>
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <span id="status" class="muted"></span>
+      </form>
+      <h2>Your videos</h2>
+      <table id="table"><thead><tr><th>Title</th><th>State</th><th class="hide-small">Renditions</th><th>Visibility</th><th></th></tr></thead><tbody id="videos"></tbody></table>
+      <p id="none" class="empty" hidden>You haven't uploaded anything yet.</p>
+      <button id="more" class="more" hidden>More</button>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script src="/studio.js"></script>
+</body>
+</html>

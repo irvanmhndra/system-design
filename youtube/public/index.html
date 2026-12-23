@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Videos</title><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header><a class="brand" href="/">▶ Videos</a><a href="/studio.html">Studio</a><span class="who"></span></header>
+  <main>
+    <h1>Latest</h1>
+    <div id="feed" class="grid"></div>
+    <button id="more" class="more" hidden>More</button>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    let cursor = null;
+    const feed = document.getElementById("feed"), more = document.getElementById("more");
+    async function load() {
+      more.disabled = true;
+      try {
+        const { data } = await App.api(`/v1/videos${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+        feed.append(...data.videos.map(App.card));
+        if (!feed.children.length) feed.replaceWith(App.el("p", { class: "empty" }, "No videos yet. ", App.el("a", { href: "/studio.html" }, "Upload one in the Studio"), "."));
+        cursor = data.next_cursor;
+        more.hidden = !cursor;
+      } catch (e) {
+        feed.replaceWith(App.el("p", { class: "empty error" }, `Couldn't load the videos: ${e.message}`));
+      } finally { more.disabled = false; }
+    }
+    more.onclick = load;
+    App.header();
+    load();
+  </script>
+</body>
+</html>
