@@ -125,6 +125,11 @@ RSpec.describe "Notifications" do
     end
   end
 
+  it "refuses text that Postgres can't take" do
+    api_post "/v1/notifications", { user_id: ana.id, template: shipped.key, data: { order: "1\0" } }
+    expect([ response.status, error_code ]).to eq([ 422, "invalid_body" ])
+  end
+
   describe "delivery receipts" do
     let!(:delivery) { notify(shipped, data: { "order" => 1 }).tap { run_jobs } }
 
