@@ -1,0 +1,28 @@
+#!/usr/bin/env ruby
+# The exchange: one process, because one thread decides everything.
+require "bundler/setup"
+require "puma"
+require "puma/configuration"
+require "puma/launcher"
+require_relative "../lib/exchange"
+
+$stdout.sync = true
+dir = ENV.fetch("DATA_DIR") { File.expand_path("../data", __dir__) }
+started = Exchange.now
+begin
+  sequencer = Exchange::Sequencer.new(dir)
+rescue Exchange::Sequencer::Busy, Exchange::Journal::Damaged, ArgumentError => e
+  abort "can't start: #{e.message}"
+end
+puts "ready at command #{sequencer.engine.sequence}, #{sequencer.replayed} replayed in #{((Exchange.now - started) * 1000).round} ms"
+
+threads = Integer(ENV.fetch("THREADS", 32))
+configuration = Puma::Configuration.new do |config|
+  config.app Exchange::Api.new(sequencer)
+  config.bind "tcp://127.0.0.1:#{ENV.fetch('PORT', 8140)}"
+  config.threads threads, threads
+  config.quiet
+  config.raise_exception_on_sigterm false # come back here and close the journal
+end
+Puma::Launcher.new(configuration).run
+sequencer.close
