@@ -3,6 +3,14 @@
 Fetch a page, follow its links, repeat: twenty lines of code. The real web makes it hard. Pages that never end, sites
 that fall over when you're too fast, the same article under fifty addresses, and links that point into your own network.
 
+**In one minute:** every address ever seen is a row in Postgres, and those with a due time are the queue. A worker claims a
+*website* and not a page, which makes politeness automatic: nobody else gets that site until it is given back. It fetches with
+limits on everything, recognises copies, adds the links it found, and decides when to come back.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [design](#3-high-level-design) · [API](#4-api) ·
+[data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) ·
+[scaling](#8-scaling-further) · [trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
 ## 1. Requirements
 
 - Start from a few pages, follow links, keep the text, search it.
@@ -54,6 +62,26 @@ flowchart LR
 
 There's no Redis and no Sidekiq: the frontier table is the queue, and `bin/crawl` works through it.
 
+### One step of one worker
+
+```mermaid
+flowchart TD
+    A["claim a site that may be asked now"] --> B{"robots.txt older<br/>than a day?"}
+    B -- yes --> R["fetch only that,<br/>give the site back"]
+    B -- no --> C{"is this address allowed?"}
+    C -- no --> S["skipped"]
+    C -- yes --> D["look up the name,<br/>refuse private addresses"]
+    D --> E["fetch: 20 s, 2 MB at most"]
+    E -- "304" --> V["same as before:<br/>come back later than last time"]
+    E -- "301, 302" --> N["add the target as a new address"]
+    E -- "404" --> G["gone"]
+    E -- "500" --> T["try this page again later"]
+    E -- "no connection" --> H["pause the whole site"]
+    E -- "200" --> P["text and links"] --> Q{"seen this text?"}
+    Q -- yes --> K["keep it as a copy,<br/>don't follow its links"]
+    Q -- no --> L["save, add the links"]
+```
+
 ### The life of a URL
 
 ```mermaid
@@ -79,7 +107,19 @@ The contract is [`docs/openapi.yaml`](docs/openapi.yaml); with the server runnin
 | `GET /v1/search?q=` | Find pages |
 | `GET /v1/pages/:id` | One page |
 
-## 5. Data model: [`create_crawler_tables.rb`](db/migrate/20261222000001_create_crawler_tables.rb)
+```
+POST /v1/seeds {"url": "http://news.localhost:8108/"}
+202 {"id": 1, "url": "http://news.localhost:8108/", "status": "new"}
+
+GET /v1/stats
+200 {"urls": {"fetched": 31, "skipped": 4, …}, "hosts": 3, "waiting": 12, "pages": 27, "duplicates": 17}
+```
+
+The numbers are an example. Search results are ordered by how well the words match, times how many **other** sites link to the page.
+
+## 5. Data model
+
+[`create_crawler_tables.rb`](db/migrate/20261222000001_create_crawler_tables.rb)
 
 ```mermaid
 erDiagram
@@ -109,12 +149,36 @@ erDiagram
     }
 ```
 
+| Index | Which question it answers |
+|---|---|
+| `hosts (next_fetch_at)` | "which site may be asked now?" |
+| `urls (host_id, depth, id) WHERE due_at IS NOT NULL` | "its most important page"; pages that are done for ever aren't in it |
+| `urls (url_hash)` unique | "do we know this address?" A hash, because an address can be too long for an index |
+| `pages (text_hash)`, GIN on `bands` | "do we know this text, or nearly?" |
+| `links (to_id)` | "who links here?", for ranking |
+| GIN on `searchable` | words; a match in the title counts more |
+
+`urls` and `pages` are separate because most addresses never become a page, and the queue should stay small and fast without 100 KB of text in every row.
+
 ## 6. Deep dives
 
 ### 6.1 Politeness: [`frontier.rb`](app/services/frontier.rb)
 
 Workers don't pick a URL, they pick a **host** whose `next_fetch_at` has passed, and then its best URL. Claiming moves
 `next_fetch_at` a minute ahead. That one column does three jobs:
+
+```mermaid
+gantt
+    title One site, delay 1 s, an answer that takes 200 ms
+    dateFormat ss.SSS
+    axisFormat %S.%L
+    section Worker 1
+    fetch page A : 00.000, 200ms
+    section The site rests
+    10 × 200 ms : 00.200, 2000ms
+    section Worker 7
+    fetch page B : 02.200, 200ms
+```
 
 1. nobody else gets this host while you're fetching (**one request at a time**);
 2. afterwards it's set to "now + pause" (**the pause**);
@@ -129,6 +193,16 @@ archive. Google also uses how many sites link there, and how often a page change
 
 ### 6.3 One page, one address: [`normalize_url.rb`](app/services/normalize_url.rb)
 
+| Written | Rule | Becomes |
+|---|---|---|
+| `HTTP://A.com` | scheme and name in lower case | `http://a.com/` |
+| `http://a.com:80/b` | the normal port is left out | `http://a.com/b` |
+| `http://a.com/x/../b` | resolve `..` | `http://a.com/b` |
+| `http://a.com/%7Eana` | undo escapes that aren't needed | `http://a.com/~ana` |
+| `http://a.com/b?utm_source=mail` | remove tracking | `http://a.com/b` |
+| `http://a.com/b?y=2&x=1` | sort the parameters | `http://a.com/b?x=1&y=2` |
+| `http://a.com/b#top` | the part after `#` never reaches the server | `http://a.com/b` |
+
 `HTTP://A.com:80/x/../b?utm_source=mail#top` and `http://a.com/b` are the same. Clean first, then hash, then let a
 **unique index** decide. At billions of URLs people put a Bloom filter in front: "definitely new" without asking the database.
 
@@ -136,6 +210,9 @@ archive. Google also uses how many sites link there, and how often a page change
 
 Exact copies share a SHA-256. Near copies (a print version, another date at the bottom) need a hash where similar texts
 get similar values: a **simhash**. Up to 3 of 64 bits different = a copy.
+
+Every three words in a row are hashed to 64 bits, and each bit position holds a vote: more ones or more zeros? A changed word changes three of several hundred
+votes, so most results stay as they were.
 
 How do you find those among a billion without comparing them all? Cut the 64 bits into 4 pieces. 3 differences can't
 touch all 4 pieces, so **at least one piece is identical**, and an index can find that.
@@ -167,13 +244,25 @@ page finds its own rhythm. `If-None-Match` lets the server answer "304, same as 
 HTTP 500 on one page: try that page again later. No connection at all: pause the **whole site** (1, 2, 4… minutes).
 Otherwise 1,000 URLs of a dead site each wait for their own timeout.
 
-## 7. A bug worth knowing about
+### 6.9 A bug worth knowing about
 
 The first demo run called the front page of `mirror` a copy of `news`, with completely different text. Both had 20
 links with the text "link", and those repeated words outvoted the article in the simhash. Real sites have the same
 thing: a menu and a footer on every page. Now every 3-word piece counts once.
 
 The specs didn't find this. Crawling something that looked like a website did.
+
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| A worker is killed | its site is free again after a minute, and the page is fetched again |
+| The whole crawler stops for a week | the queue is in Postgres. It goes on, with many pages due at once, but still politely |
+| A site is down | it is left alone for 1, 2, 4 … minutes, up to a day |
+| A site answers `429` or `503` | we wait as long as it asks, at most an hour |
+| `robots.txt` can't be read because the server is broken | we don't fetch anything from there. "Don't know" isn't "allowed" |
+| A page is endless, or unpacks to gigabytes | cut off at 2 MB or 20 seconds, and skipped |
+| Two workers find the same link | the unique index keeps one |
 
 ## 8. Scaling further
 
@@ -184,7 +273,34 @@ The specs didn't find this. Crawling something that looked like a website did.
 4. **A DNS cache**: at 400/s, lookups become the slowest part.
 5. **A real search index** (Elasticsearch), and PageRank instead of counting linking sites.
 
-## 9. Run
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| The queue in Postgres | survives everything, easy to look into | slower than memory; enough for hundreds a second |
+| Claim a site, not a page | polite without further rules | one site can never be crawled fast, even if it wouldn't mind |
+| Links of copies aren't followed | most traps end by themselves | a link that is only on a copy is never found |
+| No JavaScript | hundreds of pages a second on one machine | sites that build their pages in the browser look empty |
+| Near copies by simhash | cheap at any size | unreliable for short texts |
+
+## 10. Questions to expect
+
+**Depth first or breadth first?** Breadth. Depth first follows one site into its archive before it has seen the front page of the next.
+
+**How do you crawl a big news site often enough at one page a second?** That is 86,400 pages a day: enough, if you choose well. Its front page and its *sitemap* tell you what is new.
+For more, you need an agreement with the site.
+
+**How would you divide the work over 100 machines?** By a hash of the site name. All of a site's state (pause, robots, queue) is then on one machine. Links to other sites are sent to the machine
+they belong to, in batches.
+
+**Is a Bloom filter needed?** For a billion addresses it takes about 1.2 GB for 1% errors, and answers "definitely new" without a disk. The errors go in one direction: 1% of new addresses
+would be taken for known, so check those in the database.
+
+**Is this legal?** `robots.txt` is a request, not a law, and following it is the minimum. Copyright, terms of use and personal data are further questions, and not technical ones.
+
+**How do you see that it is healthy?** Pages a second, the share of errors per site, how late due pages are, and the share of copies. A sudden rise in copies usually means a new trap.
+
+## 11. Run
 
 Needs Postgres. No Redis.
 
@@ -199,3 +315,6 @@ bundle exec rspec
 The fake sites have a trap, copies, a broken page, a redirect, a forbidden folder and links into the private network
 ([`fake_sites_controller.rb`](app/controllers/fake_sites_controller.rb)). To crawl a real site, `POST` it to `/v1/seeds`,
 and pick one you're allowed to crawl.
+
+To read the code: [`visit.rb`](app/services/visit.rb) is one step from start to end, then [`frontier.rb`](app/services/frontier.rb), [`simhash.rb`](app/services/simhash.rb)
+and [`safe_address.rb`](app/services/safe_address.rb).
