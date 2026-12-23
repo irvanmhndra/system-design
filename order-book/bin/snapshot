@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# Writes a snapshot, also while the exchange runs. With --verify it replays the whole
+# journal, too, and checks that both ways lead to the same state.
+require "bundler/setup"
+require_relative "../lib/exchange"
+
+dir = ENV.fetch("DATA_DIR") { File.expand_path("../data", __dir__) }
+abort "no journal in #{dir}" unless File.exist?(Exchange::Snapshot.journal(dir))
+path = Exchange::Snapshot.take(dir)
+puts path
+if ARGV.include?("--verify")
+  engine, position = Exchange::Snapshot.load(dir, path)
+  whole = Exchange::Engine.new
+  Exchange::Journal.read(Exchange::Snapshot.journal(dir)) { |command, at| whole.apply(command) if at <= position }
+  abort "DIFFERENT: the journal doesn't lead to this snapshot" unless whole.fingerprint == engine.fingerprint
+  puts "the same as #{whole.sequence} commands from the beginning"
+end
