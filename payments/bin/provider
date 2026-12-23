@@ -1,0 +1,24 @@
+#!/usr/bin/env ruby
+# The fake payment provider on :8117.  CHAOS=0.2 bin/provider
+require "bundler/setup"
+require "puma"
+require "puma/server"
+require "time"
+require_relative "../lib/fake_provider"
+
+port = Integer(ENV.fetch("PROVIDER_PORT", 8117))
+provider = FakeProvider.new(
+  secret: ENV.fetch("PROVIDER_SECRET", "dev-provider-secret"),
+  webhook_url: ENV.fetch("PROVIDER_WEBHOOK_URL", "http://127.0.0.1:8116/v1/provider/webhooks"),
+  chaos: Float(ENV.fetch("CHAOS", 0)), hang: Float(ENV.fetch("HANG", 30))
+)
+# Every hanging call takes a thread.
+server = Puma::Server.new(provider, nil, min_threads: 4, max_threads: 100, log_writer: Puma::LogWriter.stdio)
+server.add_tcp_listener("127.0.0.1", port)
+thread = server.run
+puts "provider on :#{port}"
+$stdout.flush
+seconds = Float(ENV.fetch("REPORT_SECONDS", 60))
+Thread.new { loop { sleep seconds; provider.close_report } } if seconds.positive?
+%w[INT TERM].each { |signal| trap(signal) { Thread.new { server.stop } } }
+thread.join
