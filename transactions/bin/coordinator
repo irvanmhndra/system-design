@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# bin/coordinator PORT DIRECTORY SHARDS     e.g. bin/coordinator 8204 data/coordinator 127.0.0.1:8201,127.0.0.1:8202,127.0.0.1:8203
+require "bundler/setup"
+require_relative "../lib/transactions"
+
+port, dir, shards = ARGV
+abort File.readlines(__FILE__)[1].delete_prefix("# ") unless shards
+begin
+  server = Transactions::CoordinatorServer.new(dir, port: Integer(port), shards: shards.split(",").map { |one| Transactions.address(one) }, sync: ENV["TX_SYNC"] != "0",
+                                                    on_failpoint: ->(name) { warn("coordinator dies at #{name}, as asked") || exit!(1) })
+rescue Transactions::Journal::Damaged, Transactions::Refused => e
+  abort "the coordinator doesn't start: #{e.message}"
+end
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+server.close

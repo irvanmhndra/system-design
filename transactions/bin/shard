@@ -1,0 +1,16 @@
+#!/usr/bin/env ruby
+# bin/shard INDEX PORT DIRECTORY COORDINATOR     e.g. bin/shard 0 8201 data/shard-0 127.0.0.1:8204
+require "bundler/setup"
+require_relative "../lib/transactions"
+
+index, port, dir, coordinator = ARGV
+abort File.readlines(__FILE__)[1].delete_prefix("# ") unless coordinator
+begin
+  server = Transactions::ShardServer.new(Integer(index), 3, dir, port: Integer(port), coordinator: Transactions.address(coordinator), sync: ENV["TX_SYNC"] != "0")
+rescue Transactions::Journal::Damaged, Transactions::Refused => e
+  abort "shard #{index} doesn't start: #{e.message}"
+end
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+server.close
