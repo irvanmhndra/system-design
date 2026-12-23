@@ -34,6 +34,14 @@ RSpec.describe "Sprints and boards" do
     expect(json["next_after_rank"]).to be_nil
   end
 
+  it "refuses issues when the sprint was closed a moment ago" do
+    seen = Sprint.find(sprint.id) # loaded by a request that is a bit slower
+    Sprints::Start.call(sprint)
+    Sprints::Complete.call(sprint:, actor: ana)
+    expect { Sprints::AssignIssues.call(project: eng, actor: ana, sprint: seen, keys: [ new_issue.key ]) }
+      .to raise_error(AppError, /closed sprint/)
+  end
+
   it "refuses a sprint id from another project" do
     other = Projects::Create.call(creator: ana, key: "OPS", name: "Ops").sprints.create!(name: "Theirs")
     api_post "/v1/projects/ENG/sprints/#{other.id}/start", ana
