@@ -16,6 +16,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`ticketmaster/`](ticketmaster/README.md) | "Design a ticket sale" | waiting room with a lottery, all-or-nothing seat holds with `SKIP LOCKED`, holds that expire without a job, payments with a lost answer (settle and void), cache stampede on the seat map | 8107 |
 | [`web-crawler/`](web-crawler/README.md) | "Design a web crawler" | a frontier in Postgres organized by host, politeness as a lease, robots.txt, URL normalization, near-copies with simhash, traps, SSRF protection, adaptive revisits | 8108 |
 | [`docs-collab/`](docs-collab/README.md) | "Design Google Docs" | operational transformation in Ruby and JavaScript (checked against each other), one order per document, optimistic typing, offline merge, gap detection, snapshots, live access checks; has a small editor to try | 8109 |
+| [`kv-store/`](kv-store/README.md) | "Design a key-value store" (DynamoDB, Cassandra) | a database from scratch in plain Ruby: consistent hashing, quorums and sloppy quorums, dotted version vectors, gossip, handoff, Merkle trees, safe joins and leaves, an LSM storage engine; a demo that kills nodes | 8121–8125 |
 | [`discord/`](discord/README.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
 
 The ride-hailing / food-delivery / payments answers live in
@@ -34,7 +35,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). hotel-reservation, web-crawler and docs-collab need only Postgres. Several apps share test database `13`, so don't run their specs at the same time.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). hotel-reservation, web-crawler and docs-collab need only Postgres; kv-store needs neither. Several apps share test database `13`, so don't run their specs at the same time.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
