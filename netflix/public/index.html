@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Layar</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a href="#home" class="brand">Layar</a>
+  <nav>
+    <a href="#home" data-view="home">Home</a>
+    <a href="#scenes" data-view="scenes">Behind the scenes</a>
+  </nav>
+  <input id="search" type="search" placeholder="Titles, genres" aria-label="Search">
+  <div class="settings">
+    <label>Region <select id="region"><option>jakarta</option><option>surabaya</option><option>medan</option></select></label>
+    <label>Connection <select id="link">
+      <option value="1000">1 Mbps</option><option value="3000" selected>3 Mbps</option><option value="8000">8 Mbps</option><option value="100000">Fast</option>
+    </select></label>
+    <button id="who" class="quiet" type="button"></button>
+  </div>
+</header>
+<p id="error" role="alert"></p>
+
+<section id="profiles" class="view">
+  <h1>Who's watching?</h1>
+  <div id="profile-list" class="profiles"></div>
+  <p class="dim small">Each profile has its own history, so its own "continue watching" and "because you watched". Open the site in a second tab or browser to continue on another device.</p>
+</section>
+
+<main id="home" class="view"></main>
+
+<main id="results" class="view">
+  <h2 id="results-title"></h2>
+  <div id="results-list" class="grid"></div>
+</main>
+
+<main id="scenes" class="view">
+  <div class="actions">
+    <button id="release" type="button">Release the new series</button>
+    <button id="night" class="quiet" type="button">Run the night now</button>
+    <span id="released" class="dim small"></span>
+  </div>
+  <h2>Edges <span class="dim small">caches inside each region's internet providers, filled every night</span></h2>
+  <div id="edges" class="edges"></div>
+  <div class="row">
+    <section>
+      <h2>Steering <select id="steer-title" aria-label="Title to steer"></select></h2>
+      <p class="dim small">Where a player in each region is sent for this title, best first. Only edges that hold it, calm ones before busy ones, the origin last.</p>
+      <table id="steering"></table>
+    </section>
+    <section>
+      <h2>Plays in the last 2 minutes</h2>
+      <dl id="sessions" class="numbers"></dl>
+    </section>
+  </div>
+  <div class="row">
+    <section>
+      <h2>Nights</h2>
+      <ol id="nights"></ol>
+    </section>
+    <section>
+      <h2>Trending</h2>
+      <div id="trending"></div>
+    </section>
+  </div>
+</main>
+
+<div id="details" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="d-name">
+    <button class="close quiet" type="button" data-close aria-label="Close">✕</button>
+    <div class="hero"><img id="d-poster" alt=""><div class="shade"></div><h2 id="d-name"></h2></div>
+    <p id="d-meta" class="dim"></p>
+    <div class="actions"><button id="d-play" type="button"></button><button id="d-start" class="quiet" type="button" hidden>Start over</button></div>
+    <h3>More like this</h3>
+    <div id="d-similar" class="grid small-cards"></div>
+  </div>
+</div>
+
+<div id="watch" class="overlay player" hidden>
+  <div class="stage">
+    <video id="video" playsinline controls></video>
+    <div class="top"><button class="quiet" type="button" data-close>← Back</button><strong id="w-name"></strong></div>
+  </div>
+  <div class="stats">
+    <span>From <b id="w-edge">–</b></span>
+    <span>Quality <b id="w-level">–</b></span>
+    <span>Buffer <b id="w-buffer">–</b></span>
+    <span>Stalls <b id="w-stalls">0</b></span>
+    <button id="w-freeze" class="quiet" type="button">Take this edge down for 20 s</button>
+  </div>
+  <p id="w-sources" class="dim small"></p>
+</div>
+</body>
+</html>
