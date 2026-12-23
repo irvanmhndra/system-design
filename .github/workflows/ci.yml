@@ -77,3 +77,19 @@ jobs:
       - run: bin/rubocop -f github
       - run: bundle exec rspec
       - run: bundle exec ruby script/demo.rb
+
+  mini-kafka:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mini-kafka
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          working-directory: mini-kafka
+      - run: bin/bundler-audit check --update
+      - run: bin/rubocop -f github
+      - run: bundle exec rspec
+      - run: bundle exec ruby script/demo.rb
