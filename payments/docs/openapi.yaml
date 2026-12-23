@@ -1,0 +1,554 @@
+openapi: 3.0.3
+info:
+  title: Payments API
+  version: 1.0.0
+  description: |
+    Take payments, give them back, pay merchants out.
+
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - Amounts are whole numbers in the smallest unit of the currency (cents).
+    - Everything that moves money needs an `Idempotency-Key`. When you don't get an
+      answer, ask again with the same key: you get the same payment, never a second one.
+    - `201`: it is decided (look at `status`, a declined card is a decided payment too).
+      `202`: the provider hasn't answered yet; you get a webhook, or ask again.
+    - Webhooks are signed: `Pay-Signature: t=<unix time>,v1=<HMAC-SHA256 of "t.body">`.
+      They may come twice and in any order; `version` tells which state is newer.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8116
+    description: development
+security:
+  - api_key: []
+
+paths:
+  /up:
+    get:
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200": { description: "OK" }
+  /v1/merchants:
+    post:
+      summary: "Open an account. The API key is shown only here"
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+                webhook_url: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewMerchant" }
+        "400": { $ref: "#/components/responses/E400" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/merchant:
+    get:
+      summary: "Who am I?"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Merchant" }
+        "401": { $ref: "#/components/responses/E401" }
+    patch:
+      summary: "Change the address for webhooks; null for none"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                webhook_url: { type: string, maxLength: 500, nullable: true }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Merchant" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/balance:
+    get:
+      summary: "What we owe you: pending (for a while after a payment) and available"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [balances]
+                properties:
+                  balances: { type: array, items: { $ref: "#/components/schemas/Balance" } }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/payments:
+    get:
+      summary: "Payments, newest first"
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [payments]
+                properties:
+                  payments: { type: array, items: { $ref: "#/components/schemas/Payment" } }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+    post:
+      summary: "Take a payment"
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, currency, source]
+              properties:
+                amount: { type: integer, minimum: 1, description: "In the smallest unit of the currency" }
+                currency: { $ref: "#/components/schemas/Currency" }
+                source: { type: string, description: "The provider's token for a card, tok_..." }
+                description: { type: string, maxLength: 200 }
+                capture: { type: boolean, default: true, description: "false: only reserve the money" }
+      responses:
+        "201":
+          description: "Decided"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: "Not known yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/payments/{id}:
+    get:
+      summary: "One payment, with everything that was asked of the provider"
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentWithOperations" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/payments/{id}/capture:
+    post:
+      summary: "Take the reserved money, or a part of it"
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount: { type: integer, minimum: 1, description: "In the smallest unit of the currency" }
+      responses:
+        "201":
+          description: "Decided"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: "Not known yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/payments/{id}/void:
+    post:
+      summary: "Let go of the reserved money"
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201":
+          description: "Decided"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: "Not known yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/payments/{id}/refunds:
+    post:
+      summary: "Give money back: all that is left, or a part"
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount: { type: integer, minimum: 1, description: "In the smallest unit of the currency" }
+      responses:
+        "201":
+          description: "Decided"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "202":
+          description: "Not known yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/payouts:
+    get:
+      summary: "Payouts, newest first"
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [payouts]
+                properties:
+                  payouts: { type: array, items: { $ref: "#/components/schemas/Operation" } }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+    post:
+      summary: "Send available money to the merchant's bank"
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, currency]
+              properties:
+                amount: { type: integer, minimum: 1, description: "In the smallest unit of the currency" }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "201":
+          description: "Decided"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "202":
+          description: "Not known yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Operation" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "409": { $ref: "#/components/responses/E409" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/events:
+    get:
+      summary: "What the webhooks said, newest first"
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Before" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [events]
+                properties:
+                  events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/provider/webhooks:
+    post:
+      summary: "For the provider: the outcome of an operation"
+      security: []
+      parameters:
+        - { name: Provider-Signature, in: header, required: true, schema: { type: string } }
+      responses:
+        "204": { description: "Taken, or known already" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/admin/audit:
+    get:
+      summary: "Does everything add up?"
+      security: [ { admin: [] } ]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Audit" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/admin/discrepancies:
+    get:
+      summary: "What a person has to look at"
+      security: [ { admin: [] } ]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [discrepancies]
+                properties:
+                  discrepancies: { type: array, items: { $ref: "#/components/schemas/Discrepancy" } }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/admin/discrepancies/{id}/resolve:
+    post:
+      summary: "Close one, with what it was"
+      security: [ { admin: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Discrepancy" }
+        "400": { $ref: "#/components/responses/E400" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+
+components:
+  securitySchemes:
+    api_key: { type: http, scheme: bearer }
+    admin: { type: http, scheme: bearer }
+  parameters:
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 255 }, description: "Made up by the client, one for each thing it wants to happen" }
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Before: { name: before, in: query, schema: { type: string }, description: "The id of the last one on the page before" }
+  schemas:
+    Currency: { type: string, enum: [USD, EUR, IDR, SGD, JPY] }
+    Merchant:
+      type: object
+      additionalProperties: false
+      required: [id, name, webhook_url, fee_bps, fee_fixed]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        webhook_url: { type: string, nullable: true }
+        fee_bps: { type: integer, description: "Hundredths of a percent" }
+        fee_fixed: { type: integer }
+    NewMerchant:
+      type: object
+      additionalProperties: false
+      required: [id, name, webhook_url, fee_bps, fee_fixed, api_key, webhook_secret]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        webhook_url: { type: string, nullable: true }
+        fee_bps: { type: integer, description: "Hundredths of a percent" }
+        fee_fixed: { type: integer }
+        api_key: { type: string }
+        webhook_secret: { type: string }
+    Balance:
+      type: object
+      additionalProperties: false
+      required: [currency, pending, available]
+      properties:
+        currency: { $ref: "#/components/schemas/Currency" }
+        pending: { type: integer }
+        available: { type: integer, description: "Below zero when refunds took more than there was" }
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, status, amount, currency, captured_amount, refunded_amount, fee, source, description, failure_code, refund_pending_amount, pending_operation, version, created_at]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [processing, authorized, captured, canceled, failed] }
+        amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        captured_amount: { type: integer }
+        refunded_amount: { type: integer }
+        fee: { type: integer }
+        source: { type: string }
+        description: { type: string, nullable: true }
+        failure_code: { type: string, nullable: true }
+        refund_pending_amount: { type: integer }
+        pending_operation: { type: string, nullable: true, enum: [charge, authorize, capture, void, null] }
+        version: { type: integer, description: "Goes up with every change" }
+        created_at: { type: string, format: date-time }
+    PaymentWithOperations:
+      type: object
+      additionalProperties: false
+      required: [id, status, amount, currency, captured_amount, refunded_amount, fee, source, description, failure_code, refund_pending_amount, pending_operation, version, created_at, operations]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [processing, authorized, captured, canceled, failed] }
+        amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        captured_amount: { type: integer }
+        refunded_amount: { type: integer }
+        fee: { type: integer }
+        source: { type: string }
+        description: { type: string, nullable: true }
+        failure_code: { type: string, nullable: true }
+        refund_pending_amount: { type: integer }
+        pending_operation: { type: string, nullable: true, enum: [charge, authorize, capture, void, null] }
+        version: { type: integer, description: "Goes up with every change" }
+        created_at: { type: string, format: date-time }
+        operations: { type: array, items: { $ref: "#/components/schemas/Operation" } }
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [id, kind, status, amount, currency, payment_id, failure_code, created_at]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [charge, authorize, capture, void, refund, payout] }
+        status: { type: string, enum: [pending, succeeded, failed] }
+        amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        payment_id: { type: string, nullable: true }
+        failure_code: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    Event:
+      type: object
+      additionalProperties: false
+      required: [id, type, created_at, data, delivery, attempts]
+      properties:
+        id: { type: string }
+        type: { type: string }
+        created_at: { type: string, format: date-time }
+        data: { type: object }
+        delivery: { type: string, enum: [none, pending, delivered, dead] }
+        attempts: { type: integer }
+    Audit:
+      type: object
+      additionalProperties: false
+      required: [ok, problems, accounts, pending_operations, stuck_operations]
+      properties:
+        ok: { type: boolean }
+        problems: { type: array, items: { type: string } }
+        accounts: 
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, currency, balance]
+            properties:
+              kind: { type: string }
+              currency: { type: string }
+              balance: { type: integer }
+        pending_operations: { type: integer }
+        stuck_operations: { type: array, items: { $ref: "#/components/schemas/Operation" } }
+    Discrepancy:
+      type: object
+      additionalProperties: false
+      required: [id, kind, reference, details, resolved_at, note, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string }
+        reference: { type: string }
+        details: { type: string }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        note: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    E400:
+      description: "The request can't be read, or has no Idempotency-Key"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E401:
+      description: "Missing or invalid key or signature"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "conflict, insufficient_balance: not possible in the current state"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "invalid, idempotency_key_reused"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E503:
+      description: "unavailable: try again, with the same Idempotency-Key"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
