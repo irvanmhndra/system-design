@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Raft</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Raft</h1>
+    <p id="summary"></p>
+    <button id="heal" type="button">Heal the network</button>
+  </header>
+  <p id="error" role="alert"></p>
+  <div id="nodes"></div>
+  <p class="hint">Each box is a log entry, colored by the term of the leader that wrote it. Kill a node with <code>kill -9</code>, freeze it with <code>kill -STOP</code>; <code>bin/cluster</code> prints the processes.</p>
+  <section>
+    <h2>The store</h2>
+    <form id="kv">
+      <label>Key <input name="key" autocomplete="off" required maxlength="100" pattern="[A-Za-z0-9_.:\-]+"></label>
+      <label>Value <input name="value" autocomplete="off" maxlength="1000"></label>
+      <div class="buttons"><button name="put">Put</button><button name="get" class="quiet">Get</button></div>
+    </form>
+    <p id="result" role="status"></p>
+  </section>
+</main>
+</body>
+</html>

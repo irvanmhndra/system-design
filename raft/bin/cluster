@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# Five nodes and the page. Ctrl-C stops them.
+# Kill one with `kill -9`, freeze it with `kill -STOP`, start it with the printed command.
+root = File.expand_path("..", __dir__)
+data = ENV.fetch("DATA_DIR", "data")
+ports = (8171..8175).to_a
+peers = ports.each_with_index.map { |port, i| "#{i + 1}=127.0.0.1:#{port}" }.join(",")
+commands = ports.each_with_index.to_h { |port, i| [ "node #{i + 1}", "bin/node #{i + 1} #{port} #{peers} #{data}/#{i + 1}" ] }
+commands["page"] = "bin/console 8170 #{ports.map { |port| "127.0.0.1:#{port}" }.join(',')}"
+
+$stdout.sync = true
+pids = commands.map do |name, command|
+  spawn(*command.split, chdir: root, pgroup: true).tap { |pid| puts "#{name.ljust(7)} process #{pid}: #{command}" }
+end
+puts "http://localhost:8170"
+%w[INT TERM].each { |signal| trap(signal) { pids.each { |pid| Process.kill("CONT", pid) && Process.kill("TERM", pid) rescue nil } } }
+Process.waitall
