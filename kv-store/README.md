@@ -42,7 +42,7 @@ Out of scope: login and encryption between nodes (they trust each other here), t
 ## 3. High-level design
 
 ```mermaid
-flowchart LR
+flowchart TB
     client["Client"]
     subgraph ring["Ring: any node can answer any request"]
         n1["n1<br/>coordinator"]
@@ -66,7 +66,7 @@ W = 2 copies are on disk, the third one follows.
 ### Inside a node
 
 ```mermaid
-flowchart LR
+flowchart TB
     put["put"] --> log["Log (WAL)<br/>append + fsync"]
     put --> mem["Memtable<br/>in memory"]
     mem -- "1 MB: flush" --> t3["Table 3 (new)"]

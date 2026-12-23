@@ -69,7 +69,7 @@ Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [archi
 ## 3. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   B["browser<br/>debounce, remembers answers"] -- "GET /v1/suggestions?q=<br/>cacheable for 30 s" --> G["API: gateway<br/>LRU cache, blocklist"]
   B -- "GET /v1/history<br/>only one's own" --> G
   B -- "POST /v1/searches" --> G

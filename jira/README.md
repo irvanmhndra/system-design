@@ -54,7 +54,7 @@ directly. Instead the change commits an event row (the outbox) and a relay
 moves it to Sidekiq afterwards (see "Creating an issue" below).
 
 ```mermaid
-flowchart LR
+flowchart TB
     client["Client<br/>(web / mobile / curl)"]
     api["Rails API (Puma)<br/>/v1/..."]
     pg[("PostgreSQL<br/>projects, issues, sprints,<br/>issue_events (outbox),<br/>notifications")]
@@ -208,6 +208,8 @@ Errors are always `{"error": {"code", "message"}}`.
 
 [`db/migrate/…_create_jira_tables.rb`](db/migrate/20261107000002_create_jira_tables.rb), and [`…_add_idempotency_key_to_issues.rb`](db/migrate/20261127000001_add_idempotency_key_to_issues.rb).
 
+Who works where, and by which rules:
+
 ```mermaid
 erDiagram
     organizations ||--o{ users : has
@@ -218,19 +220,6 @@ erDiagram
     projects ||--o{ workflow_transitions : allows
     statuses ||--o{ workflow_transitions : "from / to"
     projects ||--o{ sprints : plans
-    projects ||--o{ issues : contains
-    statuses ||--o{ issues : "is in"
-    sprints |o--o{ issues : "scheduled in"
-    issues |o--o{ issues : "epic parent of"
-    users ||--o{ issues : "reports / is assigned"
-    issues ||--o{ issue_events : "history"
-    users ||--o{ issue_events : "acted"
-    issues ||--o{ comments : has
-    users ||--o{ comments : wrote
-    issues ||--o{ watchers : "watched by"
-    users ||--o{ watchers : watches
-    issue_events ||--o{ notifications : "fans out to"
-    users ||--o{ notifications : receives
 
     organizations {
         bigint id PK
@@ -278,6 +267,26 @@ erDiagram
         integer committed_points "snapshot at start"
         integer completed_points "snapshot at close"
     }
+```
+
+The issues, and what happens to them:
+
+```mermaid
+erDiagram
+    projects ||--o{ issues : contains
+    statuses ||--o{ issues : "is in"
+    sprints |o--o{ issues : "scheduled in"
+    issues |o--o{ issues : "epic parent of"
+    users ||--o{ issues : "reports / is assigned"
+    issues ||--o{ issue_events : "history"
+    users ||--o{ issue_events : "acted"
+    issues ||--o{ comments : has
+    users ||--o{ comments : wrote
+    issues ||--o{ watchers : "watched by"
+    users ||--o{ watchers : watches
+    issue_events ||--o{ notifications : "fans out to"
+    users ||--o{ notifications : receives
+
     issues {
         bigint id PK
         bigint project_id FK
@@ -610,7 +619,7 @@ stateDiagram-v2
 [`Search`](app/services/search.rb).
 
 ```mermaid
-flowchart LR
+flowchart TB
     text["'assignee = currentUser()<br/>AND status != Done<br/>ORDER BY priority DESC'"]
     tokens["Tokens<br/>word, op, string, (, ), ..."]
     ast["AST<br/>And(Clause, Clause)<br/>+ order by"]

@@ -41,7 +41,7 @@ rate limit**, not our servers.
 ## 3. High-level design
 
 ```mermaid
-flowchart LR
+flowchart TB
     svc["Other services"]
     api["Rails API"]
     pg[("PostgreSQL<br/>notifications, deliveries")]

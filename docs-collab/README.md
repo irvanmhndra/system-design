@@ -44,7 +44,7 @@ document**, and spread the documents over many machines.
 ## 3. High-level design
 
 ```mermaid
-flowchart LR
+flowchart TB
     ana["Ana's browser<br/>text + OT"]
     budi["Budi's browser<br/>text + OT"]
     api["Rails API"]

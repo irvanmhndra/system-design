@@ -52,7 +52,7 @@ What follows from this:
 ## 3. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   S1[gateway] & S2[orders] & S3[payments] -- "batches of up to 1,000" --> I[IngestController]
   I --> C["Logs::Ingest<br/>check, limit, clean"]
   C -- "202, or 429 / 503" --> S1

@@ -52,7 +52,7 @@ global publisher and global event topic must eventually be partitioned.
 ## 3. Current architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     C[Native clients] -->|HTTP writes / history| A[Axum API + gateway]
     C <-->|WebSocket| A
     D[Other clients] <-->|WebSocket| B[Second Axum gateway]

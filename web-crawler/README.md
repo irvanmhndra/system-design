@@ -40,7 +40,7 @@ has to be organized **by site**, not by page.
 ## 3. High-level design
 
 ```mermaid
-flowchart LR
+flowchart TB
     seeds["Seeds"]
     pg[("PostgreSQL<br/>hosts, urls (the frontier),<br/>pages, links")]
     subgraph worker["bin/crawl, many threads"]

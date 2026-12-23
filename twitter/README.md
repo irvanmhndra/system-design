@@ -52,7 +52,7 @@ What follows from this:
 ## 3. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph write [Somebody posts]
     P["POST /v1/tweets"] --> TX["One transaction:<br/>tweet + counter + job"]
     TX --> PG[(Postgres)]

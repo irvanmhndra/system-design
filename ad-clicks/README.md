@@ -66,7 +66,7 @@ A billion clicks a day, two million ads:
 ## 3. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   B[browsers and apps] -- "POST /v1/clicks" --> API
   subgraph API[Rails API: ingest]
     L["Lua script per partition:<br/>seen? then append"]

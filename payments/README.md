@@ -67,7 +67,7 @@ Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [archi
 ## 3. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   M["merchant's server"] -- "POST /v1/payments<br/>Idempotency-Key" --> API
   API -- "1. commit: I'm going to do this<br/>3. commit: what came of it" --> DB[("Postgres<br/>payments, operations,<br/>ledger, events")]
   API -- "2. charge, key = operation id" --> P["provider<br/>(fake, and unreliable)"]

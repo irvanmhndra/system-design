@@ -39,7 +39,7 @@ outside (a waiting room) and make looking cheap (a cached map).
 ## 3. High-level design
 
 ```mermaid
-flowchart LR
+flowchart TB
     fans["500,000 people"]
     subgraph api["Rails API"]
         room["Waiting room<br/>100 at a time"]
