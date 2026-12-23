@@ -41,7 +41,8 @@ jobs:
       - run: bin/brakeman --no-pager
       - run: bin/bundler-audit
       - run: bin/rubocop -f github
-      - run: bin/rails db:create db:schema:load
+      - if: matrix.app != 'rate-limiter' # it has no database
+        run: bin/rails db:create db:schema:load
       - run: bundle exec rspec
 
   # Plain Ruby: no Rails, no database.
