@@ -1,8 +1,48 @@
 # System design — runnable
 
-Classic system-design interview questions, built as small Rails and Rust apps you can
-**read and run**. Each README walks the design (requirements → estimates → API →
-data model → deep dives → scaling) and points at the file that implements it.
+Classic system-design interview questions, built as small apps you can **read and run**. Most are Ruby (Rails or plain), one is Rust. Each has a document that explains it, checked against the code.
+
+## How each document is laid out
+
+They all have the same sections, in the order in which you would talk in an interview:
+
+| | Section | Answers |
+|---|---|---|
+| 1 | Requirements | what must it do, how well, and what is left out on purpose |
+| 2 | Estimates | how much of everything, and *what follows from that* |
+| 3 | Architecture | the parts, and one request on its way through them |
+| 4 | API | what clients call, and what each error means for them |
+| 5 | Data model | tables or files, and which question each index answers |
+| 6 | Deep dives | the hard parts, one by one, with the bugs we made ourselves |
+| 7 | When something breaks | each part, and what users notice |
+| 8 | Scaling further | what a real one does differently |
+| 9 | Trade-offs | what each choice gives, and what it costs |
+| 10 | Questions to expect | with short answers |
+| 11 | Run | and in which order to read the code |
+
+In a hurry: "In one minute" at the top, then 3, 7 and 9.
+
+## Where to start
+
+1. **Basics**: url-shortener (cache, index), rate-limiter (counting together), hotel-reservation (never sell twice), twitter (work when writing or when reading?).
+2. **Queues and failures**: notifications, logging-service, payments, ad-clicks. What to do when nobody knows whether it worked.
+3. **Many people, one thing**: ticketmaster, docs-collab, jira, discord, order-book.
+4. **Places and files**: nearby, drive, web-crawler, autocomplete, youtube, netflix.
+5. **What databases are made of**: kv-store, mini-kafka, raft, transactions. Then rides, which uses a bit of everything.
+
+The same idea in several apps:
+
+| Idea | Where |
+|---|---|
+| Send twice, happen once | hotel-reservation, payments, order-book, mini-kafka, raft, rides |
+| Leases, and workers that come back from the dead | notifications, web-crawler, youtube, ad-clicks, rides |
+| A database rule as the last word | hotel-reservation, ticketmaster, nearby, payments, jira |
+| Outbox: write it down with the change, send it later | jira, payments, discord |
+| Go on without Redis | url-shortener, rate-limiter, nearby |
+| A log is the truth, the rest can be rebuilt | order-book, mini-kafka, raft, transactions, rides |
+| Copies: a leader or none | raft and mini-kafka, against kv-store |
+
+## The apps
 
 | App | Interview question | Key ideas | Port |
 |---|---|---|---|
@@ -29,10 +69,9 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`transactions/`](transactions/README.md) | "Design money transfers across shards" | two-phase commit with presumed abort and shards that ask when in doubt, sagas with idempotent steps and refunds, wait-die locking, a coordinator that dies at chosen moments, the books checked afterwards; plain Ruby, a page to watch the locks | 8200 |
 | [`rides/`](rides/README.md) | "Design Uber at scale" | a hex grid like H3, a shard per city and two for Jakarta with scatter-gather across the line, trips as durable workflows (a Temporal-style engine: replay, leases, durable timers, signals) that survive dying workers, engine, shards and wallet; plain Ruby, a page with three city maps | 8250 |
 | [`netflix/`](netflix/README.md) | "Design Netflix" | caches filled the night before (Open Connect) compared with a classic CDN, steering by place, content and load, a player that changes quality and edge in the middle of a film, continue watching across devices, home rows, a release at a fixed hour; plain Ruby, real HLS video in the browser | 8300 |
-| [`discord/`](discord/README.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
+| [`discord/`](discord/docs/design.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
 
-The ride-hailing / food-delivery / payments answers live in
-[`../gojek`](../gojek/README.md) (with notes on every topic in `../gojek/notes`).
+Food delivery, and another look at ride-hailing and payments: `../gojek`, a separate repo.
 
 ## Run
 
@@ -52,14 +91,14 @@ Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), loggi
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
 URL shortener ("Bitly") → `url-shortener/`, hotel reservation → `hotel-reservation/`,
-logging service for microservices → `logging-service/`, ride-hailing → `../gojek`.
+logging service for microservices → `logging-service/`, ride-hailing → `nearby/` and `rides/`.
 Coding rounds: "implement a file search" and "ASCII pattern generator (OOP)" →
 `../gojek/practice/ruby` problems 13 and 14.
 
 ## The 5 most common questions, and where to practise them
 
-1. URL shortener — here.
-2. Rate limiter — `url-shortener/app/services/rate_limit.rb`, plus `../gojek/practice/ruby/11-rate-limiter`.
-3. Chat / notifications — WebSocket + Redis pub/sub in `../gojek` (`realtime.go`, ActionCable in `gojek-rails`).
-4. News feed — `twitter/` here.
-5. Ride-hailing — `../gojek`.
+1. URL shortener: [`url-shortener/`](url-shortener/README.md)
+2. Rate limiter: [`rate-limiter/`](rate-limiter/README.md)
+3. Chat and notifications: [`discord/`](discord/README.md) and [`notifications/`](notifications/README.md)
+4. News feed: [`twitter/`](twitter/README.md)
+5. Ride-hailing: [`nearby/`](nearby/README.md) for one city, [`rides/`](rides/README.md) at scale
