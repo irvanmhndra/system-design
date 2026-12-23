@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+# bin/kafka create TOPIC PARTITIONS      bin/kafka produce TOPIC [KEY]      bin/kafka consume TOPIC [GROUP]
+require "bundler/setup"
+require_relative "../lib/mini_kafka"
+
+$stdout.sync = true
+brokers = ENV.fetch("BROKERS", "127.0.0.1:8151,127.0.0.1:8152,127.0.0.1:8153")
+trap("INT") { exit!(0) }
+begin
+  case ARGV
+  in [ "create", topic, partitions ] then MiniKafka::Cluster.new(brokers).create_topic(topic, partitions: partitions.to_i)
+  in [ "produce", topic, *key ]
+    producer = MiniKafka::Producer.new(brokers)
+    $stdin.each_line(chomp: true) { |line| producer.send(topic, line, key: key.first).then { |receipt| puts "#{receipt.partition}-#{receipt.offset}" } }
+  in [ "consume", topic, *group ]
+    MiniKafka::Consumer.new(brokers, group: group.first || "terminal", topics: topic).each { |record| puts "#{record.partition}-#{record.offset} #{record.key.inspect} #{record.value}" }
+  else abort File.readlines(__FILE__)[1].delete_prefix("# ")
+  end
+rescue MiniKafka::Refused, MiniKafka::Producer::Failed => e
+  abort e.message
+end
