@@ -1,0 +1,293 @@
+openapi: 3.0.3
+info:
+  title: Autocomplete API
+  version: 1.0.0
+  description: |
+    What others searched for that starts with what somebody is typing.
+
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - `/v1/suggestions` is the same for everybody and cacheable. `/v1/history` is one
+      person's own; the browser merges the two.
+    - `/v1/admin/...` needs `Authorization: Bearer <ADMIN_TOKEN>`.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8114
+    description: development
+security: []
+
+paths:
+  /up:
+    get:
+      summary: "Liveness check"
+      responses:
+        "200": { description: "OK" }
+  /v1/suggestions:
+    get:
+      summary: "The most searched phrases that start with q"
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string }, description: "As typed. Empty: the most popular of all" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: "Best first. complete is false when a shard didn't answer in time"
+          headers:
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [query, version, complete, suggestions]
+                properties:
+                  query: { type: string, description: "q, normalized" }
+                  version: { type: integer, nullable: true, description: "The snapshot that answered" }
+                  complete: { type: boolean }
+                  suggestions: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/E400" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/searches:
+    post:
+      summary: "Somebody searched for this"
+      parameters:
+        - { $ref: "#/components/parameters/Session" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, maxLength: 60 }
+      responses:
+        "202":
+          description: "Taken"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [counted]
+                properties:
+                  counted: { type: boolean, description: "False when this session already counted for the phrase within the hour" }
+        "400": { $ref: "#/components/responses/E400" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/history:
+    get:
+      summary: "This session's own searches that start with q, latest first"
+      parameters:
+        - { $ref: "#/components/parameters/Session" }
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [searches]
+                properties:
+                  searches: { type: array, items: { type: string } }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+    delete:
+      summary: "Forget this session's searches"
+      parameters:
+        - { $ref: "#/components/parameters/Session" }
+      responses:
+        "204": { description: "Forgotten" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /v1/admin/status:
+    get:
+      summary: "Versions, shards and nodes"
+      security: [ { admin: [] } ]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [active, previous, target, pinned, snapshots, nodes]
+                properties:
+                  active: { type: integer, nullable: true }
+                  previous: { type: integer, nullable: true }
+                  target: { type: integer, nullable: true, description: "On its way: the nodes are loading it" }
+                  pinned: { type: boolean }
+                  snapshots:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [version, state, error, phrases, shards, created_at]
+                      properties:
+                        version: { type: integer }
+                        state: { type: string, enum: [building, ready, rejected, failed, deleted] }
+                        error: { type: string, nullable: true }
+                        phrases: { type: integer, nullable: true }
+                        created_at: { type: string, format: date-time }
+                        shards:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required: [from, phrases, bytes]
+                            properties:
+                              from: { type: string, nullable: true }
+                              phrases: { type: integer }
+                              bytes: { type: integer }
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [address, shard, versions, error]
+                      properties:
+                        address: { type: string }
+                        shard: { type: integer }
+                        versions: { type: array, items: { type: integer } }
+                        error: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/admin/builds:
+    post:
+      summary: "Build a new version now"
+      security: [ { admin: [] } ]
+      responses:
+        "202": { description: "The pipeline starts within a second" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/admin/snapshots/{version}/activate:
+    post:
+      summary: "Go to this version and stay there (rollback)"
+      security: [ { admin: [] } ]
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: integer } }
+      responses:
+        "202":
+          description: "Active as soon as the nodes have loaded it"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [active, target, pinned]
+                properties:
+                  active: { type: integer, nullable: true }
+                  target: { type: integer, nullable: true }
+                  pinned: { type: boolean }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+  /v1/admin/pin:
+    delete:
+      summary: "Let new builds become active again"
+      security: [ { admin: [] } ]
+      responses:
+        "204": { description: "Done" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/admin/blocked_terms:
+    get:
+      summary: "Words that are never suggested"
+      security: [ { admin: [] } ]
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [terms]
+                properties:
+                  terms: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/E401" }
+    post:
+      summary: "Block a word or phrase (whole words). The API stops suggesting it within a second; browsers and a CDN may keep an answer for up to 90 seconds"
+      security: [ { admin: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Term" }
+      responses:
+        "201":
+          description: "Blocked"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Term" }
+        "401": { $ref: "#/components/responses/E401" }
+        "422": { $ref: "#/components/responses/E422" }
+    delete:
+      summary: "Unblock it. Its phrases come back with the next build"
+      security: [ { admin: [] } ]
+      parameters:
+        - { name: term, in: query, required: true, schema: { type: string } }
+      responses:
+        "204": { description: "Unblocked" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+
+components:
+  securitySchemes:
+    admin: { type: http, scheme: bearer }
+  parameters:
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 10, default: 8 } }
+    Session: { name: X-Session-Id, in: header, required: true, schema: { type: string, format: uuid }, description: "Made up by the browser" }
+  schemas:
+    Term:
+      type: object
+      additionalProperties: false
+      required: [term]
+      properties:
+        term: { type: string, maxLength: 60 }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    E400:
+      description: "The request can't be read"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E401:
+      description: "Missing or invalid token"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "not_ready: that version can't be served"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "The request is invalid"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E503:
+      description: "unavailable: try again shortly"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
