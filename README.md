@@ -19,6 +19,7 @@ data model → deep dives → scaling) and points at the file that implements it
 | [`kv-store/`](kv-store/README.md) | "Design a key-value store" (DynamoDB, Cassandra) | a database from scratch in plain Ruby: consistent hashing, quorums and sloppy quorums, dotted version vectors, gossip, handoff, Merkle trees, safe joins and leaves, an LSM storage engine; a demo that kills nodes | 8121–8125 |
 | [`ad-clicks/`](ad-clicks/README.md) | "Design an ad click event aggregator" | exactly once with offsets in the same transaction as the counts, leases and fencing of zombie workers, event time, watermarks and late clicks, idempotent ingest with backpressure, an archive that reconciles the stream; a demo that kills workers under load | 8111 |
 | [`youtube/`](youtube/README.md) | "Design YouTube" | resumable chunked uploads, a task graph in Postgres (SKIP LOCKED, leases, fencing that also guards files), parallel segment encoding that joins up (timestamps, MPEG-TS counters, one audio track), adaptive HLS with signed CDN-style links, view counts moved from Redis exactly once; a demo that kills the API and workers mid-flight | 8112 |
+| [`autocomplete/`](autocomplete/README.md) | "Design search autocomplete" | a radix trie with finished answers in every node, as one string of bytes; shards by ranges of phrases, two-phase version changes so no answer mixes versions, hedged requests, exactly-once counts with decay and a minimum number of people; a demo that kills nodes while versions change under load | 8114 |
 | [`discord/`](discord/README.md) | "Design Discord / real-time messaging" **(Rust)** | per-channel ordering, idempotency, transactional outbox, WebSocket gateways, reconnect recovery, presence, permissions, unread cursors, mention inboxes, full-text search | 8099 |
 
 The ride-hailing / food-delivery / payments answers live in
@@ -37,7 +38,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks and youtube `1` (keys prefixed with the database name, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, web-crawler and docs-collab need only Postgres; kv-store needs neither. Several apps share test database `13`, so don't run their specs at the same time.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks, youtube and autocomplete `1` (keys prefixed with the database name, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, web-crawler and docs-collab need only Postgres; kv-store needs neither. Several apps share test database `13`, so don't run their specs at the same time.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
