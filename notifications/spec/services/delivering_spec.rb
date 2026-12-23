@@ -105,7 +105,7 @@ RSpec.describe DeliverJob do
         original.call(*args, **options)
       end
       described_class.new.perform(delivery.id)
-      expect(delivery.reload).to have_attributes(status: "sent", failures: 0, claims: 2)
+      expect(delivery.reload).to have_attributes(status: "sent", failures: 1, claims: 2) # the lost lease, not the late answer
     end
 
     it "doesn't let the late worker touch an attempt that's still running" do
@@ -117,7 +117,44 @@ RSpec.describe DeliverJob do
         raise Providers::Unavailable, "too late"
       end
       described_class.new.perform(delivery.id)
-      expect(delivery.reload).to have_attributes(status: "sending", failures: 0, claims: 2)
+      expect(delivery.reload).to have_attributes(status: "sending", failures: 1, claims: 2) # the lost lease, not the late answer
+    end
+
+    it "doesn't send when the lease ran out before the call" do
+      5.times { Breaker.failed("sendly") }
+      delivery = notify(template("mail"))
+      Sidekiq::Job.clear_all
+      DispatchJob.new.perform
+      # Worker 1 stops for 3 minutes between choosing a provider and calling it.
+      # Worker 2 finds that provider down and sends through the other one.
+      stopped = false
+      allow(Throttle).to receive(:wait_for).and_wrap_original do |original, *args, **options|
+        next original.call(*args, **options) if stopped
+
+        stopped = true
+        Breaker.succeeded("sendly")
+        5.times { Breaker.failed("mailpost") }
+        travel_to(3.minutes.from_now) { DispatchJob.new.perform && described_class.new.perform(delivery.id) }
+        0
+      end
+      described_class.new.perform(delivery.id)
+      expect(messages.pluck(:provider)).to eq([ "sendly" ])
+    end
+
+    it "gives up on a message that kills every worker" do
+      delivery = notify(template("mail"))
+      Sidekiq::Job.clear_all
+      allow(Providers).to receive(:deliver).and_raise(NoMemoryError)
+      10.times do |i|
+        travel_to((i * 10).minutes.from_now) do
+          DispatchJob.new.perform
+          Sidekiq::Job.clear_all
+          described_class.new.perform(delivery.id)
+        rescue NoMemoryError
+          nil
+        end
+      end
+      expect(delivery.reload).to have_attributes(status: "dead", failures: Delivery::MAX_FAILURES)
     end
 
     it "sends once when the same job runs 5 times at once" do

@@ -39,8 +39,15 @@ class DispatchJob
     Sidekiq::Client.push_bulk("class" => DeliverJob, "queue" => priority, "args" => ids.map { |id| [ id ] }) if ids.any?
   end
 
+  # Lost in the queue: nobody's fault, again. Lost while sending: a worker died
+  # with it, and that counts as a failure. Otherwise a message that kills every
+  # worker that touches it would go round for ever.
   def release_expired_leases
-    Delivery.where(status: %w[queued sending], leased_until: ..Time.current)
-            .update_all([ "status = 'pending', due_at = :now, updated_at = :now", { now: Time.current } ])
+    lost = Delivery.where(leased_until: ..Time.current)
+    lost.where(status: "queued").update_all([ "status = 'pending', due_at = :now, updated_at = :now", { now: Time.current } ])
+    lost.where(status: "sending").update_all([ <<~SQL.squish, { now: Time.current, max: Delivery::MAX_FAILURES } ])
+      status = CASE WHEN failures + 1 >= :max THEN 'dead' ELSE 'pending' END,
+      failures = failures + 1, reason = 'the worker died', leased_until = NULL, due_at = :now, updated_at = :now
+    SQL
   end
 end

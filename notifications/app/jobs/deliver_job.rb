@@ -34,9 +34,9 @@ class DeliverJob
     return postpone((wait + rand).seconds.from_now, "throttled") if wait.positive?
 
     # Written down before the call. If we die during it, the next attempt knows
-    # whom to ask again.
-    mine.update_all(provider:)
-    call(provider)
+    # whom to ask again. And if it isn't ours any more (we stood still for longer
+    # than the lease), someone else has sent it, maybe through another provider.
+    call(provider) if mine.update_all(provider:) == 1
   end
 
   # After an unanswered call only the same provider will do: its idempotency key
