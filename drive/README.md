@@ -6,6 +6,12 @@ phone find out what your laptop changed? What happens when both edited the same
 file? And how do you store a popular file once without telling strangers who
 has it?
 
+**In one minute:** a file is a list of chunks, and a chunk is named after its own hash. The client asks which chunks are missing, sends only those
+straight to the object store, and then says "make it a version". Postgres holds the tree, the versions, and a numbered journal of changes for each
+user. A device that was away asks "what happened after number 40?". Whoever saves over a version they haven't seen gets a copy next to it, and nothing is overwritten.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [design](#3-high-level-design) · [API](#4-api) · [data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) · [scaling](#8-scaling-further) · [trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
 ## 1. Requirements
 
 - Files and folders: create, rename, move, trash, restore.
@@ -58,6 +64,18 @@ flowchart LR
 
 The object store here is a folder on disk behind [`ObjectsController`](app/controllers/objects_controller.rb), so you
 can run everything without S3. The client can't tell: it gets a signed URL and uses it.
+
+### What a file is made of
+
+```mermaid
+flowchart LR
+    f["report.pdf<br/>version 2 is current"] --> v1["version 1"] & v2["version 2"]
+    v1 --> a["chunk a1f…"] & b["chunk 77c…"] & c["chunk e09…"]
+    v2 --> a & d["chunk 5b2… (new)"] & c
+    g["copy-of-report.pdf<br/>(another user)"] --> w1["version 1"] --> a & b & c
+```
+
+Three versions of ten megabytes, but only four chunks on disk. Restoring version 1 writes a few rows and copies no content.
 
 ### Uploading a file
 
@@ -117,7 +135,27 @@ The contract is [`docs/openapi.yaml`](docs/openapi.yaml); with the server runnin
 | `POST /v1/folders`, `PATCH`/`DELETE /v1/nodes/:id`, `POST …/restore` | Organize |
 | `GET`/`PUT`/`DELETE /v1/nodes/:id/shares` | Share |
 
-## 5. Data model: [`create_drive_tables.rb`](db/migrate/20261222000001_create_drive_tables.rb)
+```
+POST /v1/uploads
+{"parent_id": "root", "name": "report.pdf", "chunks": [{"sha256": "a1f…", "size": 4194304}, {"sha256": "5b2…", "size": 91022}]}
+
+201 {"id": "0f3c…", "status": "pending", "expires_at": "…",
+     "missing": [{"sha256": "5b2…", "size": 91022, "url": "http://…/objects/eyJ…"}], "node": null}
+```
+
+| Status | When | What the client should do |
+|---|---|---|
+| `403 invalid_url` | the signed URL is over an hour old | `GET` the upload for new ones |
+| `404` | not there, trashed, or not yours | |
+| `409 version_conflict` | someone saved a newer version | ask the user, or send with `on_conflict: copy` |
+| `409 chunks_missing` | "complete" came too early | send the rest, then again |
+| `410 upload_expired` | open for more than 24 hours | start a new one |
+| `422 bad_object` | the bytes don't match their hash | read the file again, send again |
+| `507 quota_exceeded` | the drive is full | |
+
+## 5. Data model
+
+[`create_drive_tables.rb`](db/migrate/20261222000001_create_drive_tables.rb)
 
 ```mermaid
 erDiagram
@@ -183,7 +221,18 @@ erDiagram
 | unique `(user_id, idempotency_key)` | a retried request starting a second upload |
 | primary key `(user_id, seq)` | two changes with one number |
 
-## 6. Deep dives (read in this order)
+| Index | Which question it answers |
+|---|---|
+| `nodes (parent_id, lower(name))` | "what's in this folder?", in order of name, and "is this name free?" |
+| `nodes (owner_id, trashed_at) WHERE trashed` | the trash page |
+| `version_chunks (chunk_sha)` | "does any version still use this chunk?", for the garbage collector |
+| `user_chunks (user_id, chunk_sha)` | "which of these has this person sent before?" |
+| `chunks (touched_at)` | "which are old enough to look at?" |
+| `uploads (expires_at) WHERE pending` | "which uploads were given up?" |
+
+## 6. Deep dives
+
+Read them in this order:
 
 | # | Question | File |
 |---|---|---|
@@ -316,6 +365,17 @@ start using it right then. Four layers:
 Why not a counter per chunk? It has to be exactly right through every crash and retry, and one mistake loses data. Asking
 "does any version use this?" can't drift.
 
+```mermaid
+stateDiagram-v2
+    [*] --> staged : bytes sent
+    staged --> live : upload completed
+    staged --> [*] : upload expired
+    live --> live : used by another version
+    live --> condemned : unused for 48 hours
+    condemned --> live : someone sends it again
+    condemned --> [*] : row deleted, then the bytes
+```
+
 ### Locks used here
 
 | Lock | On | Why |
@@ -339,7 +399,20 @@ Always in the order drive → upload → chunks → users.
 - **`FOR UPDATE` on users deadlocks.** Inserting a node already holds a `KEY SHARE` lock on its owner. Two transactions
   holding that and both asking for `FOR UPDATE` wait for each other forever. `FOR NO KEY UPDATE` doesn't clash with it.
 
-## 7. Alternatives and scaling (say these out loud)
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| The connection drops at 90% | the client asks what is missing, and sends the last 10% |
+| The answer to "complete" gets lost | the client sends it again, and gets the same version |
+| The app dies between storing chunks and saving the version | the file is unchanged. The chunks have no user, and are collected after 48 hours |
+| Bytes get damaged on the way | the hash doesn't match, the store refuses them |
+| A device was away for a month | it reads the journal from its last number |
+| Someone deletes everything by mistake | 30 days in the trash. Then it's gone |
+| Redis or the cron jobs are down | files work as always. Trash and old uploads take space for longer |
+| The object store is down | browsing, renaming and sharing work. Content doesn't |
+
+## 8. Scaling further
 
 - **Pushing changes instead of polling.** Keep a WebSocket (or long poll) that says only "something changed", and let the
   device call `/v1/changes`. The journal stays the source of truth, so a lost message costs a delay and not a file.
@@ -354,7 +427,37 @@ Always in the order drive → upload → chunks → users.
 - **Encryption.** With a key per user, equal content no longer looks equal and dedup across users stops working. That's a real choice, not a detail.
 - **Cost.** Move chunks nobody has read for 90 days to cheaper storage.
 
-## Run
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| Chunks of fixed size | simple, resumable, small edits are cheap | one byte inserted at the start sends everything again |
+| Don't say "we have that already" | hashes can't be used to get files | uploads that could have been skipped |
+| A journal for each user | syncing is one index lookup | sharing with 100 people means 100 rows per change |
+| `parent_id` only | moving a folder is one row | every access check walks up the tree |
+| One writer per drive | the tree can't get a loop, and it's easy to understand | too slow for a drive with thousands of editors |
+| Conflicts become copies | nothing is lost | the user has to clean up |
+
+## 10. Questions to expect
+
+**Who computes the hashes, and can we trust them?** The client does, and the store checks each one while the bytes come in. A wrong hash is refused, so a chunk's name is always true.
+
+**Two different chunks with the same SHA-256?** Nobody has ever found two. By accident, a disk returning wrong data is many billions of times more likely.
+
+**How does the phone know that something changed, without asking all the time?** A push message or an open connection that only says "look". What changed always comes from the journal, so a lost message
+does no harm.
+
+**A file was renamed on the laptop and edited on the phone, both offline.** No conflict: name and content have separate version numbers.
+
+**A folder was deleted on one device and a file in it edited on the other.** The upload gets a `404`, because the folder is in the trash. The client should keep the file and ask. Dropbox saves it to
+a new place.
+
+**How would you add search inside files?** A job per new version takes out the text and writes it to a search index, with the ids of everyone who may see it, or a check afterwards. It's a copy that
+may be late, never the truth.
+
+**How do you know that no chunk was lost?** A slow job reads chunks again and compares them with their names. The name is the checksum, so nothing else is needed. (Not built here.)
+
+## 11. Run
 
 Needs Postgres and Ruby 3.4.13. Redis only for the housekeeping jobs.
 
@@ -363,7 +466,7 @@ bin/setup --skip-server && bin/rails db:seed
 bin/rails server            # :8105, API docs at /docs
 bin/rails demo:sync         # in a second terminal: two devices, one conflict
 bin/jobs                    # optional: the housekeeping cron
-bundle exec rspec           # 70 examples, including the races
+bundle exec rspec           # 71 examples, including the races
 ```
 
 `demo:sync` prints how many chunks travel at each step. Change five bytes in a ten-chunk file and it says `sent 1 of 10 chunks`.

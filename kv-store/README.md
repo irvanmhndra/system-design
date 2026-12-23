@@ -12,6 +12,12 @@ bundle install
 ruby script/demo.rb     # 30 seconds: five nodes, two get killed, the network splits, a sixth joins
 ```
 
+**In one minute:** hash the key, walk around a ring, and the next three nodes own it. A write is confirmed when two of them have it on disk, a read asks until two have answered, so the two always share
+a node. When an owner is down, the next node steps in and gives the data back later. When two people write at once, both values are kept, because each one records what its author had seen. Differences
+that nobody noticed are found by comparing hash trees in the background.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [design](#3-high-level-design) · [API](#4-api) · [data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) · [scaling](#8-scaling-further) · [trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
 ## 1. Requirements
 
 - `get`, `put` and `delete` by key. Nothing else: no search, no joins.
@@ -101,9 +107,27 @@ sequenceDiagram
 | `GET /owners/:key`, `GET /cluster` | Who has it, who is alive |
 | `POST /cluster/leave`, `DELETE /cluster/:id` | This node leaves; a dead one is removed |
 
+```
+GET /kv/cart
+200 {"key": "cart", "values": [["milk"]], "context": "eyJuMS0zZ…"}
+
+PUT /kv/cart {"value": ["milk", "eggs"], "context": "eyJuMS0zZ…"}
+200 {"versions": 1, "context": "eyJuMS0zZ…"}          one version: yours replaced the old one
+200 {"versions": 2, "context": null}                  someone else wrote too. Read again before the next write
+```
+
+| Status | When |
+|---|---|
+| `400` | bad key or context, body over 1 MB, a delete without a context |
+| `404` | never there, or deleted |
+| `409` | too many versions side by side: read, then write with the context |
+| `503` | not enough nodes answered |
+
 `503` on a write means **not sure**, not "not saved": copies that exist aren't undone. Just send it again.
 
-## 5. Data model: [`record.rb`](lib/kv_store/record.rb)
+## 5. Data model
+
+[`record.rb`](lib/kv_store/record.rb)
 
 ```
 "cart" → [ { dot: ["n1", 7], context: { "n1": 5, "n2": 3 }, value: [...] }, ... ]
@@ -111,6 +135,27 @@ sequenceDiagram
 
 The **dot** is the name of a write. The **context** is what its author had seen: "all of n1's writes up to 5, all of
 n2's up to 3".
+
+**The rule:** A disappears if the context of B covers A's dot. Worked through:
+
+| Step | Dot | Context | Kept |
+|---|---|---|---|
+| Ana writes `[milk]` | n1:1 | nothing | n1:1 |
+| Ana reads (sees n1:1) and writes `[milk, eggs]` | n1:2 | n1 up to 1 | n1:2. It covers n1:1 |
+| Budi had also read n1:1, and writes `[milk, rice]` | n1:3 | n1 up to 1 | n1:2 **and** n1:3. Neither covers the other |
+| Ana reads both and writes `[milk, eggs, rice]` | n2:1 | n1 up to 3 | n2:1. It covers both |
+
+In row 3 both writes went through n1, one after the other. A plain counter per node would say that number 3 is newer than number 2, and the eggs would be gone.
+
+On disk, a node's folder looks like this:
+
+| File | What it is |
+|---|---|
+| `000007.log` | writes since the last flush: checksum, lengths, key, value |
+| `000004.table`, … | sorted, never changed: blocks of 4 KB, an index of their first keys, a bloom filter, a footer |
+| `MANIFEST` | which tables and which log count. Replaced in one step, so a crash leaves the old or the new list |
+| `identity.json` | the name for dots, and the numbers that are reserved |
+| `members.json` | who belongs to the cluster |
 
 ## 6. Deep dives
 
@@ -128,6 +173,29 @@ With 3 copies, 2 confirmations and 2 answers, reader and writer always meet in a
 | R 2, W 2 | The usual choice. One node may be down |
 | R 1, W 3 | Fast reads, but one dead node stops all writes |
 | R 1, W 1 | Fastest. You may read something old |
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant N as Coordinator n1
+    participant A as n2 (owner)
+    participant B as n3 (owner)
+    participant D as n4 (owner, was away)
+    Note over A,D: W = 2 was enough: n2 and n3 have version 8, n4 still has 7
+    C->>N: GET cart, R = 2
+    par ask all three
+        N->>B: read
+        N->>D: read
+        N->>A: read
+    end
+    D-->>N: 7
+    B-->>N: 8
+    N-->>C: 8. It has seen 7, so 7 is dropped
+    A-->>N: 8 (late)
+    N->>D: here is 8 (read repair)
+```
+
+Whichever two answer first, at least one of them has the last confirmed write.
 
 ### 6.3 CAP, live
 
@@ -160,6 +228,12 @@ the separate dot is for ("dotted version vector").
 Comparing two nodes with a **Merkle tree** costs one hash per partition when they're equal. Only where the hashes differ
 do they go down: partition, bucket, key.
 
+```mermaid
+flowchart TB
+    r["root of partition 17<br/>n2: 9f3 · n3: 1c8 — different"] --> b0["bucket 0<br/>same"] & b1["bucket 1<br/>different"] & b2["bucket …<br/>same"]
+    b1 --> k1["apple: same"] & k2["cart: different<br/>→ exchange only this"]
+```
+
 ### 6.6 Who is alive? [`membership.rb`](lib/kv_store/membership.rb)
 
 Twice a second every node swaps its table with a random other one (**gossip**). If somebody's heartbeat hasn't moved for 3
@@ -173,6 +247,16 @@ Otherwise each restart would send gigabytes around.
 1. Everyone hears about it. New writes go to old *and* new owners, and need one more confirmation.
 2. It copies the old data, from two owners of each partition. (Each write is on two of three.)
 3. Only now does it answer reads. The old owners give their part away.
+
+```mermaid
+stateDiagram-v2
+    [*] --> joining : asks any member
+    joining --> normal : has copied everything
+    normal --> leaving : operator, node is alive
+    leaving --> left : has given everything away
+    normal --> left : operator, node is dead
+    note right of joining : gets writes, answers no reads
+```
 
 Skip step 1 or 3, and for a short time reads miss confirmed writes. Only one join or leave at a time.
 
@@ -197,7 +281,7 @@ several tables. Bloom filters skip ~99% of the useless ones, and compaction keep
 Clients and nodes have separate ports and threads. And a node never calls a third one while answering another node. So
 nodes can't wait for each other in a circle.
 
-## 7. Bugs found on the way
+### 6.11 Bugs found on the way
 
 - **A node that stepped in twice lost a write.** It keeps key K for someone, gives it back, forgets it, and later keeps K
   again. Its new dot 9 now claims "I know all my earlier writes to K", but it has forgotten number 5. Fixed by going on
@@ -208,7 +292,22 @@ nodes can't wait for each other in a circle.
 - **Green specs that proved nothing.** I broke the code in 11 places on purpose, and 5 went unnoticed. Each now has a spec.
 - **"n1 is down", but it wasn't.** The demo opened a connection per request, and the Mac ran out of ports.
 
-## 8. What's missing for real use
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| One node dies | after 3 seconds everyone knows. Before that, a call to it times out after a second, and a neighbour is asked |
+| Two of a key's three owners die | others step in for writes. Reads may miss old data until one owner is back; `strict` says `503` |
+| Power fails in the middle of a write | the half record at the end of the log has a wrong checksum and is cut off. It was never confirmed |
+| Power fails in the middle of a flush or merge | the old `MANIFEST` counts, the unfinished file is deleted |
+| One disk returns wrong bytes | the block's checksum doesn't match. The node says "ask someone else" |
+| An `fsync` fails | the node never confirms a write on that log again |
+| The network splits | both sides go on, or one side refuses: see 6.3 |
+| The coordinator dies during a request | the client gets no answer and asks another node. The write may exist already, so send the same context again |
+
+## 8. Scaling further
+
+What's missing for real use:
 
 1. **Flush in the background.** Here a write waits while the memtable is saved.
 2. **Streams instead of batches of 100** when nodes copy terabytes, and a speed limit so that clients don't suffer.
@@ -218,7 +317,36 @@ nodes can't wait for each other in a circle.
 5. **Racks and zones**: the three owners should not share a power cable.
 6. **Compression** and a cache for blocks.
 
-## 9. Run
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| No leader | any node can answer, no pause when one dies | conflicts exist, and the application has to deal with them |
+| Keep both values | nothing is lost silently | every reader must be ready for two answers |
+| R 2, W 2 of 3 | sees the last write, survives one dead node | every request waits for the second fastest node |
+| Stepping in for a dead owner | writes nearly always work | a read may miss them until they are given back |
+| LSM tree | fast writes, simple crash safety | reads look in several places, merging costs disk work later |
+| Tombstones for 10 days | deleted things stay deleted | deletes take space, and a node may not be away for longer |
+| Dead isn't gone | restarts are cheap | a human (or a careful robot) has to decide |
+
+## 10. Questions to expect
+
+**When this, and when Postgres?** This, when the data doesn't fit on one machine, access is by key, and "always an answer" matters more than "always the last one": carts, sessions, likes. As soon as you need
+"only if there is still one left", take a database with transactions.
+
+**Is R + W > N "strong consistency"?** No. It means that a read sees every write that was *confirmed* before it began, as long as only owners answer. A write that failed halfway can be seen, vanish, and be seen again.
+
+**How do you merge two shopping carts?** Take everything that is in either. Then a removed item can come back, which Amazon's paper admits. To do it right, store "added" and "removed" as separate entries
+(a CRDT).
+
+**Why three copies?** With two, W = 2 stops at the first failure, and W = 1 may lose data. Three is the smallest number at which one node can be missing for both reads and writes.
+
+**Why 256 fixed partitions, and not just the ring?** Hash trees, handoff and moving all work on "a piece of the data". Fixed pieces have a name that all nodes agree on.
+
+**What does DynamoDB do today?** Not this. The service uses a leader per partition with a consensus protocol, which allows consistent reads and conditional writes. The 2007 paper describes the older, internal system. Cassandra
+and Riak followed the paper.
+
+## 11. Run
 
 Needs only Ruby.
 

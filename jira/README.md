@@ -5,6 +5,13 @@ numbers at the same moment? How do you reorder a board without rewriting every
 card? How do you run a query language written by users without SQL injection or
 leaking another company's issues? Those are the deep dives.
 
+**In one minute:** one Rails app, one Postgres, and rules that live in the database. The number `ENG-42` comes from a counter on the
+project row, inside the same transaction as the issue. The place on the board is a string that sorts between its neighbours, so a drag
+writes one row. A search is parsed into a tree and compiled to SQL from a fixed list of fields. Every change also writes a history row,
+and that row is what notifications are made from.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [design](#3-high-level-design) · [API](#4-api) · [data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) · [scaling](#8-scaling-further) · [trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
 ## 1. Requirements
 
 - Organizations (tenants) have projects. Projects have members with a role: admin, member or viewer.
@@ -17,7 +24,7 @@ leaking another company's issues? Those are the deep dives.
 - Every change is in the issue's history.
 - **Never** show one tenant's data to another. Two people editing at once must not silently lose work.
 
-Out of scope: login (`bin/rails 'demo:token[ana]'` mints a token), a web UI, attachments, realtime. See section 7.
+Out of scope: login (`bin/rails 'demo:token[ana]'` mints a token), a web UI, attachments, realtime. See section 8.
 
 ## 2. Estimates
 
@@ -27,6 +34,14 @@ Reads are ~10× that. Issues grow by a few hundred million a year.
 What that means: **one Postgres goes a long way** (and it's the source of truth anyway). Traffic is per-tenant and
 bursty rather than global. The hard part isn't throughput, it's correctness under concurrency on small sets of
 rows (one project's counter, one board), plus search over big tables.
+
+| | |
+|---|---|
+| Writes | 10,000 × 50 × 50 = 25M a day ≈ 300/s, about 1,000/s at peak |
+| Reads | 10 × that: 3,000/s, about 10,000/s at peak |
+| Issues | say 1 in 25 actions makes one: 1M a day, 365M a year, at ~1 KB = 365 GB a year |
+| History | one row for every write: 25M a day × 200 bytes = 5 GB a day. **This is the table that grows** |
+| One board | 100 cards × 500 bytes = 50 KB. Read far more often than written |
 
 ## 3. High-level design
 
@@ -63,7 +78,7 @@ flowchart LR
 
 Why so few boxes? The estimate is ~1,000 writes/s at peak, which one Postgres
 handles. The hard part is correctness under concurrency, not throughput, so
-start simple and add pieces only when a number says so (section 7).
+start simple and add pieces only when a number says so (section 8).
 
 ### Inside the Rails app
 
@@ -169,11 +184,29 @@ the request specs is validated against it, and a spec fails if a route isn't doc
 | GET | `/v1/search?jql=&limit=&cursor=` | keyset pages |
 | GET | `/v1/notifications?unread=true` · POST `/v1/notifications/:id/read` | |
 
+```
+POST /v1/projects/ENG/issues          Idempotency-Key: 5d1c…
+{"title": "Login fails on Safari", "issue_type": "bug", "priority": "high", "assignee": "budi"}
+
+201 {"id": 42, "key": "ENG-42", "title": "Login fails on Safari", "status": {"name": "To Do", "category": "todo", …},
+     "assignee": {"handle": "budi", …}, "sprint_id": null, "rank": "002p0000", "version": 0, …}
+```
+
+Send `version` back with your edit. It is how the server knows whether you have seen the latest state.
+
+| Status | When | What the client should do |
+|---|---|---|
+| `401` | no valid token | log in |
+| `403` | you can see the project, but a viewer can't change it | hide the button |
+| `404` | it doesn't exist, **or it isn't yours**. Both look the same on purpose | |
+| `409` | somebody was faster, or the workflow doesn't allow it | reload, show what changed |
+| `422` | the request itself is wrong, also a query with a typo in it | show the message |
+
 Errors are always `{"error": {"code", "message"}}`.
 
-## 5. Data model: [`db/migrate/…_create_jira_tables.rb`](db/migrate/20261107000002_create_jira_tables.rb)
+## 5. Data model
 
-Also [`…_add_idempotency_key_to_issues.rb`](db/migrate/20261127000001_add_idempotency_key_to_issues.rb).
+[`db/migrate/…_create_jira_tables.rb`](db/migrate/20261107000002_create_jira_tables.rb), and [`…_add_idempotency_key_to_issues.rb`](db/migrate/20261127000001_add_idempotency_key_to_issues.rb).
 
 ```mermaid
 erDiagram
@@ -334,7 +367,9 @@ Say these out loud:
 - A **partial unique index** on `sprints(project_id) WHERE state = 'active'` makes "one active sprint" a database rule.
 - `search_vector` is a generated column with a GIN index, so it can't go out of sync with the title and description.
 
-## 6. Deep dives (read in this order)
+## 6. Deep dives
+
+Read them in this order:
 
 | Topic | File | The idea |
 |---|---|---|
@@ -596,17 +631,46 @@ flowchart TB
     and --> c3["priority = low"]
 ```
 
+Worked through once, with `assignee = currentUser() AND status != Done`:
+
+| Step | Result |
+|---|---|
+| Lexer | `word(assignee) op(=) word(currentUser) ( ) word(AND) word(status) op(!=) word(Done)` |
+| Parser | `And(Clause(assignee, =, [currentUser()]), Clause(status, !=, ["Done"]))` |
+| Compiler | `(assignee_id IN (SELECT id FROM users WHERE organization_id = 1 AND handle IN ('ana')) AND status_id NOT IN (SELECT id FROM statuses WHERE lower(name) IN ('done')))` |
+| Search | `WHERE project_id IN (projects of ana) AND (…that…) ORDER BY created_at DESC, id DESC LIMIT 51` |
+
+The user's text decides *which* of our SQL pieces are used, never what they say. An unknown field stops in the compiler with a message.
+And why 51 and not 50? The extra row only answers "is there a next page?".
+
 ### Bugs found while building this
 
-Good interview stories, all real. The first two were caught by specs, the third by running the app:
+Good interview stories, all real. The first two were caught by specs, the third by running the app, the last three by reading the code again months later:
 
 - **A silently lost move.** `update_columns` on a model with `lock_version` adds `AND lock_version = ?`. With an object older than the row it updated nothing, raised nothing, and the API still answered with the new rank.
 - **The opposite surprise.** The fix `update_all(rank: x)` bumped `lock_version`, because Rails does that for Hash updates on locking models, which would fail everyone's open edits. The SQL string form does neither.
 - **Notifications out of order.** Sorted by notification id, a newer comment could appear below an older one, because fan-out jobs run concurrently and finish in any order. They now sort by event id.
 
+- **500 for something that had worked.** After the commit, the app pushes a job to Redis. With Redis down that raised an error, so the client heard "failed", sent it again, and there were two issues. What
+  happens after the commit must never change the answer: now it's logged, and the cron does the work.
+- **An issue in a closed sprint.** "Is it closed?" was checked before the transaction, and the sprint could close in between. Now planning takes a `FOR SHARE` lock on the sprint, which waits for `Complete`.
+- **A story with children.** The rule "a parent must be an epic" was checked when a child was added, but not when the *parent* changed its type.
+
 One more that was avoided rather than hit: `select_value("UPDATE … RETURNING")` goes through the query cache, so a second bump in one request could return the first number. See `ApplicationRecord.returning_values`.
 
-## 7. Alternatives and scaling (say these out loud)
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| Redis is down | everything can still be read and changed. Notifications wait, and are made when it is back |
+| No worker is running | the same: unsent events pile up in Postgres |
+| The app dies between commit and push | the cron finds the event within 10 seconds |
+| A worker dies in the middle of a job | the job may run twice. The unique index keeps one notification |
+| Someone writes a terrible query | stopped after 3 seconds, and nobody else notices |
+| A client times out and sends again | the same issue comes back, if it sent an `Idempotency-Key`. Without one there are two |
+| Postgres is down | everything is. A replica that takes over is the next thing to add |
+
+## 8. Scaling further
 
 None of this is built. It's what to draw when the interviewer says "now make it
 100× bigger", and the order to add it in.
@@ -652,7 +716,40 @@ flowchart LR
 - **Rank alternative:** optimistic instead of locking: write without a lock, and on a unique violation re-read the neighbours and retry. That's better if moves were frequent; people drag a few cards a minute, so the lock is simpler.
 - **History growth:** partition `issue_events` by month like `../logging-service`, and move old partitions to cheaper storage.
 
-## Run
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| Numbers from a counter row | no gaps, no doubles | creating issues in **one** project happens one after the other |
+| Rank as a string | one row per drag | ranks grow, and need a tidy-up now and then |
+| `409` for an old version | nobody's work is lost silently | sometimes somebody has to look again |
+| Workflow as rows | a new process without a deploy | no code can say `if status == "Done"`; that's what the category is for |
+| History row = outbox | one write for two purposes | history and notifications can't be changed separately |
+| Search in Postgres | always up to date, one system | no typo tolerance, no good ranking over huge data |
+
+## 10. Questions to expect
+
+**Why not a Postgres sequence for the numbers?** It never gives a number back, so every rolled-back transaction leaves a gap. It's also one sequence per project, thousands of
+them. If gaps are fine for you, sequences are faster.
+
+**Why not a number with decimals for the rank?** Between 1 and 2 is 1.5, then 1.25, and after about 50 halvings a double has no room left. Two cards then get the same number,
+without an error. A string can always get longer.
+
+**How would you show changes live?** After the commit, publish "ENG-42 changed" to everyone who has the board open. They fetch that card. The message carries no data, so
+nobody needs to check rights twice, and a lost one costs nothing but a moment.
+
+**How do you delete an issue?** Not at all here. In a real product: a `deleted_at`, because history, links and numbers point at it. The number is never used again.
+
+**How do custom fields work?** A `jsonb` column with a GIN index, plus a table that says which fields exist and which type they have. One table with a row per value looks cleaner, but
+needs a join per field, and a board shows ten fields.
+
+**One customer has 5 million issues and slows down the others. What now?** Move that tenant to its own shard. All data has an organization, so that's a copy and a switch. Until then: limits per
+tenant.
+
+**How do you check that no tenant sees another's data?** Every lookup starts from the user's memberships, the search adds its scope outside the user's condition, and there are specs with a second
+company for each. Row-level security in Postgres would catch the query someone forgets next year.
+
+## 11. Run
 
 Needs Postgres, Redis and Ruby 3.4.13. Redis database 7 (tests use 8); set
 `REDIS_URL` to change it.
@@ -686,5 +783,5 @@ curl -s -H "Authorization: Bearer $(bin/rails 'demo:token[budi]')" localhost:809
 Demo users: `ana` (admin), `budi`, `citra`, `dewi` (viewer) in Acme, and `eko` in Globex, who can't see any of it.
 
 ```bash
-bundle exec rspec   # 93 examples
+bundle exec rspec   # 97 examples
 ```
