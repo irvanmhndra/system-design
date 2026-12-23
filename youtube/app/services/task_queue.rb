@@ -77,6 +77,7 @@ module TaskQueue
   # it, in one transaction: a crash leaves either all of it or none.
   def complete(task)
     Task.transaction do
+      lock_video(task)
       done = Task.where(id: task.id, lease_owner: task.lease_owner, state: "running")
                  .update_all(state: "done", lease_until: nil, finished_at: Time.current, updated_at: Time.current)
       raise Fenced, "task #{task.id} isn't ours any more" unless done == 1
@@ -92,10 +93,16 @@ module TaskQueue
     end
   end
 
+  # Finishing a task touches the tasks that wait for it, and often the video;
+  # giving up and deleting touch all of them. In different orders that is a
+  # deadlock, so whoever changes more than one of a video's rows locks it first.
+  def lock_video(task) = Video.lock.where(id: task.video_id).pick(:id)
+
   # Again later (with backoff), or never. False if the task wasn't ours.
   def fail!(task, message, again:)
     again &&= task.attempts < task.max_attempts
     Task.transaction do
+      lock_video(task)
       attributes = again ? { state: "ready", run_after: Time.current + backoff(task.attempts) } : { state: "failed", finished_at: Time.current }
       moved = Task.where(id: task.id, lease_owner: task.lease_owner, state: "running")
                   .update_all(attributes.merge(last_error: message[0, 1000], lease_until: nil, updated_at: Time.current))

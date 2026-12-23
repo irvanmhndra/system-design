@@ -40,6 +40,29 @@ RSpec.describe "Videos", type: :request do
     expect(out).to eq("")
   end
 
+  it "deletes a video in the moment a task writes its result" do
+    video = upload!
+    probe = TaskQueue.claim("w")
+    held, go = Queue.new, Queue.new
+    worker = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        TaskQueue.complete(probe) do
+          held << true
+          go.pop
+          Video.find(video.id).update!(duration_ms: 2000)
+        end
+        :done
+      rescue StandardError => e
+        e
+      end
+    end
+    held.pop
+    Thread.new { sleep 0.3; go << true }
+    api_delete("/v1/videos/#{video.id}")
+    expect([ response.status, worker.value ]).to eq([ 204, :done ])
+    expect(video.reload.state).to eq("deleted")
+  end
+
   it "accepts only its own signed links, until they expire" do
     video = ready_video
     query = MediaUrl.query(video.id)
