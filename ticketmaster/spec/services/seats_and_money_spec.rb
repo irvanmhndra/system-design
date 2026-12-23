@@ -151,6 +151,23 @@ RSpec.describe "Seats and money" do
     end
   end
 
+  describe "when something else is down" do
+    it "says paid when the money was taken, also if the line can't be told" do
+      order = hold(seats.first)
+      allow(Sidekiq).to receive(:redis).and_raise(RedisClient::CannotConnectError)
+      expect(pay(order).status).to eq("paid")
+    end
+
+    it "settles the other payments when the gateway doesn't answer about one" do
+      orders = [ pay(hold(seats[0]), card: "tok_timeout"), pay(hold(seats[1], as: budi), card: "tok_timeout") ].sort_by(&:id)
+      Order.update_all(updated_at: 2.minutes.ago)
+      allow(Gateway).to receive(:settle).and_call_original
+      allow(Gateway).to receive(:settle).with(orders.first.payment_key).and_raise(Gateway::Unknown)
+      SettlePaymentsJob.new.perform
+      expect(orders.map { |order| order.reload.status }).to eq(%w[paying paid])
+    end
+  end
+
   describe WaitingRoom do
     before { event.update!(shoppers: 2) }
 

@@ -9,6 +9,8 @@ class SettlePaymentsJob
   def perform
     Order.where(status: "paying", updated_at: ..AFTER.ago).find_each do |order|
       PayOrder.finish(order, Gateway.settle(order.payment_key))
+    rescue Gateway::Unknown
+      next # still no answer about this one. The others shouldn't wait for it
     end
   end
 end

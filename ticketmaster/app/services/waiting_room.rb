@@ -54,12 +54,15 @@ module WaitingRoom
   def self.look(event, user) = check(event, user, ticket: "")
   def self.inside?(event, user) = look(event, user).status == "inside"
 
-  # Done shopping: the next person can go in now.
+  # Done shopping: the next person can go in now. Without Redis their turn just
+  # ends by itself. That's no reason to tell someone who has paid that it failed.
   def self.leave(event_id, user_id)
     Sidekiq.redis do |redis|
       redis.call("ZREM", "room:#{event_id}:inside", user_id)
       redis.call("SREM", "room:#{event_id}:entered", user_id)
     end
+  rescue RedisClient::Error => e
+    Rails.logger.warn("Redis is down, user #{user_id} keeps their turn for event #{event_id}: #{e.message}")
   end
 
   def self.check(event, user, ticket:)
