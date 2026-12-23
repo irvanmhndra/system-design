@@ -116,6 +116,27 @@ RSpec.describe "Hotel reservations" do
       expect(last_room.inventories.where(date: check_in...check_out).pluck(:reserved)).to eq([ 1, 1 ])
     end
 
+    it "gives both halves of a double click the same booking, also for the last room" do
+      suite = hotel.room_types.create!(name: "Suite", capacity: 4, price_per_night: 2_000_000, total_rooms: 1)
+      RoomInventory.open!(suite, from: Date.current, to: Date.current + 30)
+      allow(RoomInventory).to receive(:take!).and_wrap_original do |original, *args|
+        sleep 0.1 # both have looked for the key by now, and found nothing
+        original.call(*args)
+      end
+
+      results = Array.new(2) do
+        Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            Reservations::Create.call(idempotency_key: "double click", room_type_id: suite.id, check_in:, check_out:,
+                                      rooms: 1, guest_name: "Ana", guest_email: "a@example.com").first.id
+          rescue ApplicationController::ApiError => e
+            e.code
+          end
+        end
+      end.map(&:value)
+      expect(results.uniq).to eq([ Reservation.sole.id ])
+    end
+
     it "can expire holds while somebody books the same nights, without a deadlock" do
       RoomInventory.open!(deluxe, from: Date.current, to: Date.current + 60)
       book = lambda do |key, from, to|
