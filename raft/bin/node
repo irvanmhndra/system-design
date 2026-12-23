@@ -1,0 +1,22 @@
+#!/usr/bin/env ruby
+# bin/node ID PORT PEERS DIRECTORY      PEERS: 1=127.0.0.1:8171,2=127.0.0.1:8172,...
+require "bundler/setup"
+require_relative "../lib/raft"
+
+id, port, peers, dir = ARGV
+abort File.readlines(__FILE__)[1].delete_prefix("# ") unless dir
+addresses = peers.split(",").to_h do |one|
+  node, address = one.split("=")
+  host, number = address.split(":")
+  [ node.to_i, [ host, number.to_i ] ]
+end
+begin
+  server = Raft::Server.new(id.to_i, addresses.keys, addresses, dir, port: port.to_i, reads: ENV["RAFT_READS"] == "local" ? :local : :safe,
+                                                                           check_quorum: ENV["RAFT_CHECK_QUORUM"] != "0", sync: ENV["RAFT_SYNC"] != "0")
+rescue Raft::Storage::Damaged, Raft::Storage::Busy => e
+  abort "node #{id} doesn't start: #{e.message}"
+end
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << true } }
+stop.pop
+server.close
