@@ -6,6 +6,7 @@ module Links
   #   - miss: one DB query, then cached (TTL never longer than the link lives)
   #   - unknown code: cached as "missing" for a short time, so bots guessing
   #     random codes can't hammer the database
+  #   - Redis down: every request asks the database. Slower, but links keep working.
   module Resolve
     TTL = 1.day
     MISSING = "__missing__"
@@ -14,21 +15,28 @@ module Links
     module_function
 
     def call(code)
-      cached = redis.get(key(code))
+      cached = RedisStore.optional { redis.get(key(code)) }
       return (cached == MISSING ? nil : cached) if cached
 
       link = Link.find_by(code:)
       if link.nil? || link.expired?
-        redis.set(key(code), MISSING, ex: MISSING_TTL.to_i)
+        # nx: if the link was created since we looked, `remember` has already
+        # written the real URL, and "missing" must not replace it.
+        RedisStore.optional { redis.set(key(code), MISSING, ex: MISSING_TTL.to_i, nx: true) }
         return nil
       end
 
-      ttl = link.expires_at ? [ (link.expires_at - Time.current).ceil, TTL.to_i ].min : TTL.to_i
-      redis.set(key(code), link.long_url, ex: ttl)
+      remember(link)
       link.long_url
     end
 
-    def forget(code) = redis.del(key(code))
+    # Also called when a link is created: somebody may have tried its code
+    # a moment ago, and then "missing" is cached.
+    def remember(link)
+      ttl = link.expires_at ? [ (link.expires_at - Time.current).ceil, TTL.to_i ].min : TTL.to_i
+      RedisStore.optional { redis.set(key(link.code), link.long_url, ex: ttl) } if ttl.positive?
+    end
+
     def key(code) = "link:#{code}"
     def redis = RedisStore.client
   end

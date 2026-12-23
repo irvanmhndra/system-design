@@ -15,7 +15,7 @@ module Links
     def initialize(url:, custom_alias: nil, expires_at: nil, generator: -> { random_code })
       @url = url
       @alias = custom_alias.presence
-      @expires_at = expires_at
+      @expires_at = parse_expiry(expires_at)
       @generator = generator
     end
 
@@ -36,10 +36,22 @@ module Links
 
     private
 
+    # ActiveRecord turns a time it can't read into nil, which here means "never expires".
+    def parse_expiry(value)
+      return if value.blank?
+
+      time = Time.iso8601(value.to_s)
+      return time if time.future?
+
+      raise ApplicationController::ApiError.new("invalid_expiry", "expires_at has passed", :unprocessable_content)
+    rescue ArgumentError
+      raise ApplicationController::ApiError.new("invalid_expiry", "expires_at must be ISO 8601", :unprocessable_content)
+    end
+
     def random_code = self.class.random_code
 
     def insert!(code)
-      Link.create!(code:, long_url: @url, expires_at: @expires_at)
+      Link.create!(code:, long_url: @url, expires_at: @expires_at).tap { Resolve.remember(it) }
     rescue ActiveRecord::RecordNotUnique
       raise ApplicationController::ApiError.new("alias_taken", "that alias is already taken", :conflict) if @alias
 

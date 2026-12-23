@@ -27,9 +27,17 @@ RSpec.describe "Short links" do
     end
 
     it "rejects bad and private URLs" do
-      [ "not a url", "ftp://example.com", "http://localhost:3000/admin", "http://10.0.0.5/" ].each do |url|
+      [ "not a url", "ftp://example.com", "http://localhost:3000/admin", "http://10.0.0.5/",
+        "http://172.16.0.9/", "http://[::1]/", "http://LOCALHOST/" ].each do |url|
         shorten(url:)
         expect(response).to have_http_status(:unprocessable_content), "expected 422 for #{url}"
+      end
+    end
+
+    it "refuses an expiry it can't read or that has passed, instead of making a link that never expires" do
+      [ "next week", 1.minute.ago.iso8601 ].each do |expires_at|
+        shorten(url: "https://example.com", expires_at:)
+        expect(response).to have_http_status(:unprocessable_content), "expected 422 for #{expires_at}"
       end
     end
 
@@ -57,6 +65,19 @@ RSpec.describe "Short links" do
       get "/nope999"
       expect(response).to have_http_status(:not_found)
       expect(RedisStore.client.get("link:nope999")).to eq(Links::Resolve::MISSING)
+    end
+
+    it "opens a new alias at once, also when somebody tried it a moment before it existed" do
+      get "/launch-day" # cached as missing
+      shorten(url: "https://example.com/launch", alias: "launch-day")
+      get "/launch-day"
+      expect(response.location).to eq("https://example.com/launch")
+    end
+
+    it "keeps redirecting from Postgres while Redis is down" do
+      allow(RedisStore).to receive(:client).and_return(Redis.new(url: "redis://127.0.0.1:1", reconnect_attempts: 0))
+      get "/abc1234"
+      expect(response.location).to eq("https://example.com/landing")
     end
 
     it "404s expired links" do

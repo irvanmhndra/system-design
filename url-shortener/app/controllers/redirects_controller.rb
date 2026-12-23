@@ -5,7 +5,7 @@ class RedirectsController < ApplicationController
     url = Links::Resolve.call(params[:code])
     return render_error("not_found", "short link not found or expired", :not_found) unless url
 
-    ClickCounter.record(params[:code])
+    RedisStore.optional { ClickCounter.record(params[:code]) } # a lost click is better than a dead link
     redirect_to url, status: :found, allow_other_host: true
   end
 end
