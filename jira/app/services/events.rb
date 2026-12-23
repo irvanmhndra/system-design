@@ -12,7 +12,16 @@
 module Events
   def self.record(issue, actor, kind, data = {})
     IssueEvent.create!(issue:, actor:, kind:, data:).tap do
-      ActiveRecord.after_all_transactions_commit { OutboxRelayJob.perform_async }
+      ActiveRecord.after_all_transactions_commit { relay_now }
     end
   end
+
+  # The change is committed, so whatever happens here must not turn the answer
+  # into an error: the client would send it again.
+  def self.relay_now
+    OutboxRelayJob.perform_async
+  rescue RedisClient::Error => e
+    Rails.logger.warn("Redis is down, the event waits for the cron: #{e.message}")
+  end
+  private_class_method :relay_now
 end

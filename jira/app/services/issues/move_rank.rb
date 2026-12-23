@@ -32,11 +32,20 @@ module Issues
         Issue.where(id: issue.id).update_all([ "rank = ?", new_rank ])
         if Rank.too_long?(new_rank)
           # After commit: a job pushed now could run before this rank is visible.
-          ActiveRecord.after_all_transactions_commit { RebalanceRanksJob.perform_async(project.id) }
+          ActiveRecord.after_all_transactions_commit { rebalance_later(project) }
         end
       end
       issue.reload
     end
+
+    # Long ranks still sort correctly, so without Redis this can wait: the next
+    # move into a crowded gap asks again.
+    def self.rebalance_later(project)
+      RebalanceRanksJob.perform_async(project.id)
+    rescue RedisClient::Error => e
+      Rails.logger.warn("Redis is down, ranks stay long for now: #{e.message}")
+    end
+    private_class_method :rebalance_later
 
     def self.anchor_issue(project, key)
       Finder.in_project(project, key) or

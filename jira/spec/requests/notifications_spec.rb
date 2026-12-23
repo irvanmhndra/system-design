@@ -164,4 +164,11 @@ RSpec.describe "Outbox relay", type: :model do
     expect(issue.events.where(kind: "sprint_changed").count).to eq(2)
     expect(unpublished).to be_empty
   end
+
+  it "says 201 when Redis is down: the issue is saved, and the cron relays the event", type: :request do
+    allow(OutboxRelayJob).to receive(:perform_async).and_raise(RedisClient::CannotConnectError)
+    api_post "/v1/projects/#{eng.key}/issues", ana, params: { title: "Saved" }
+    expect(response).to have_http_status(:created)
+    expect(unpublished.count).to eq(IssueEvent.count)
+  end
 end
