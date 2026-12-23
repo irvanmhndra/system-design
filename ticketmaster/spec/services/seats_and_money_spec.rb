@@ -158,6 +158,16 @@ RSpec.describe "Seats and money" do
       expect(pay(order).status).to eq("paid")
     end
 
+    it "doesn't let payments without an answer fill the waiting room" do
+      event.update!(shoppers: 1)
+      [ ana, budi ].each { |person| WaitingRoom.join(event, person) }
+      order = pay(hold(seats.first), card: "tok_lost")
+      expect(WaitingRoom.inside?(event, budi)).to be(true)
+      Order.update_all(updated_at: 2.minutes.ago)
+      SettlePaymentsJob.new.perform
+      expect(pay(order.reload).status).to eq("paid") # paying again needs no turn
+    end
+
     it "settles the other payments when the gateway doesn't answer about one" do
       orders = [ pay(hold(seats[0]), card: "tok_timeout"), pay(hold(seats[1], as: budi), card: "tok_timeout") ].sort_by(&:id)
       Order.update_all(updated_at: 2.minutes.ago)

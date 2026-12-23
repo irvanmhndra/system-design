@@ -18,6 +18,11 @@ module PayOrder
     rescue Gateway::Unknown
       # Say so, and let the job find out. Guessing "failed" would sell a paid
       # seat again; guessing "paid" would give it away.
+      #
+      # They can't choose more seats while this is open, and paying again needs no
+      # turn. If they kept their place, a gateway that's down would fill the room
+      # with people who wait, and stop the sale for everybody.
+      WaitingRoom.leave(order.event_id, order.user_id)
     end
     order.reload
   end
