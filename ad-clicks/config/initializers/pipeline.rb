@@ -1,6 +1,7 @@
 # The settings of the click pipeline. They're the same for every process (web,
 # aggregator, archiver), so they come from the environment.
-Rails.application.config.after_initialize do
+# to_prepare, not after_initialize: it runs again after development reloads the code.
+Rails.application.config.to_prepare do
   Pipeline.settings = Pipeline::Settings.new(
     # Fixed for the life of the data: a click's partition depends on it.
     partitions: Integer(ENV.fetch("PARTITIONS", 8)),
