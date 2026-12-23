@@ -49,7 +49,10 @@ module Trips
     def decline(id, driver)
       change(id, driver_id: driver.id) do |trip|
         must_be!(trip, "offered", "accepted")
-        back_to_search(trip, trip.status == "offered" ? "declined" : "cancelled")
+        gave_up = trip.status == "accepted"
+        back_to_search(trip, gave_up ? "cancelled" : "declined")
+        # They thought they had one. The search gets its full time again.
+        trip.update!(searching_since: Time.current) if gave_up
       end
     end
 
@@ -91,7 +94,7 @@ module Trips
     end
 
     def give_up
-      Trip.where(status: "searching").where("created_at < now() - make_interval(secs => ?)", Nearby.settings.search_seconds)
+      Trip.where(status: "searching").where("searching_since < now() - make_interval(secs => ?)", Nearby.settings.search_seconds)
           .update_all("status = 'no_driver', ended_at = now(), updated_at = now()")
     end
 

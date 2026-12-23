@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe Trips do
   def status(trip) = trip.reload.status
-  def later(trip, seconds) = Trip.where(id: trip.id).update_all([ "created_at = created_at - make_interval(secs => ?), offer_expires_at = offer_expires_at - make_interval(secs => ?)", seconds, seconds ])
+  def later(trip, seconds) = Trip.where(id: trip.id).update_all([ "created_at = created_at - make_interval(secs => :s), searching_since = searching_since - make_interval(secs => :s), offer_expires_at = offer_expires_at - make_interval(secs => :s)", { s: seconds } ])
   def refused = raise_error(AppError, /the trip is/)
 
   it "goes from the search to the end" do
@@ -47,6 +47,17 @@ RSpec.describe Trips do
     Matcher.tick
     expect(trip.reload.driver_id).to eq(drivers[3].id)
     expect(trip.offers.order(:id).pluck(:outcome)).to eq(%w[declined expired cancelled open])
+  end
+
+  it "searches the full time again after a driver gave up late" do
+    driver, trip = driver_at(100, 0), trip_at
+    Matcher.tick
+    described_class.accept(trip.id, driver)
+    later(trip, 180) # the driver was on the way for three minutes, then turned round
+    described_class.decline(trip.id, driver)
+    other = driver_at(200, 0)
+    Matcher.tick
+    expect(trip.reload).to have_attributes(status: "offered", driver_id: other.id)
   end
 
   it "takes a late yes when nobody else has it, and not when somebody has" do

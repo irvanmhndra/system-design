@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_100001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_200001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -50,6 +50,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_100001) do
     t.datetime "ended_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "searching_since", default: -> { "now()" }, null: false
     t.index ["driver_id"], name: "one_trip_for_each_driver", unique: true, where: "((status)::text = ANY ((ARRAY['offered'::character varying, 'accepted'::character varying, 'riding'::character varying])::text[]))"
     t.index ["id"], name: "trips_waiting", where: "((status)::text = ANY ((ARRAY['searching'::character varying, 'offered'::character varying])::text[]))"
     t.index ["rider_id"], name: "one_trip_for_each_rider", unique: true, where: "((status)::text = ANY ((ARRAY['searching'::character varying, 'offered'::character varying, 'accepted'::character varying, 'riding'::character varying])::text[]))"
