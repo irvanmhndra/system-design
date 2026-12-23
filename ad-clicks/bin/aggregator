@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+# Counts the clicks of the log into Postgres.  bin/aggregator [--max 4]
+require_relative "../config/environment"
+max = ARGV.include?("--max") ? Integer(ARGV[ARGV.index("--max") + 1]) : Pipeline.settings.partitions
+Worker.run(Aggregator, max:)
