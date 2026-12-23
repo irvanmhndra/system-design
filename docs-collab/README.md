@@ -7,6 +7,15 @@ Locking makes everyone wait. This app does what Google Docs does: **operational 
 Open <http://localhost:8109/?user=ana> and <http://localhost:8109/?user=budi> side by side. Tick "Offline" in one,
 type in both, untick it.
 
+**In one minute:** a change is a small instruction ("keep 5, insert *hi*, keep 7") made on a known revision. The server
+puts all changes to a document in one order. A change that arrives late is rewritten to fit after the ones it didn't know about
+(**transform**). Every browser does the same with other people's changes, so all end up with the same text. The list of changes is
+the truth; the text is a shortcut.
+
+Contents: [requirements](#1-requirements) · [estimates](#2-estimates) · [design](#3-high-level-design) · [API](#4-api) ·
+[data model](#5-data-model) · [deep dives](#6-deep-dives) · [failures](#7-what-happens-when-something-breaks) ·
+[scaling](#8-scaling-further) · [trade-offs](#9-trade-offs) · [interview questions](#10-questions-to-expect) · [run](#11-run)
+
 ## 1. Requirements
 
 - Several people edit one text at the same time. Your own typing never waits for the network.
@@ -85,7 +94,27 @@ The contract is [`docs/openapi.yaml`](docs/openapi.yaml); with the server runnin
 | `PUT /v1/documents/:id/shares` | Who may do what |
 | `/cable`, `DocumentChannel` | Changes and cursors, live |
 
-## 5. Data model: [`create_document_tables.rb`](db/migrate/20261222000001_create_document_tables.rb)
+```
+POST /v1/documents/7/operations
+{"client_id": "5b0c…", "seq": 12, "base_revision": 40, "ops": [5, "hi", 7]}
+
+201 {"revision": 43, "client_id": "5b0c…", "seq": 12, "user_id": 1, "ops": [9, "hi", 7]}
+```
+
+Read it as: "my 12th change in this tab, made on revision 40". Two others got in between, so it became revision 43 and its
+position moved from 5 to 9.
+
+| Answer | Meaning |
+|---|---|
+| `201` | saved; also when it is a repeat of a change the server already has |
+| `403` | you may read, not write |
+| `404` | no such document, or not yours: the two look the same on purpose |
+| `409 too_far_behind` | over 2,000 revisions missed: load the document again |
+| `422 invalid_operation` | it doesn't fit the text, or isn't an operation |
+
+## 5. Data model
+
+[`create_document_tables.rb`](db/migrate/20261222000001_create_document_tables.rb)
 
 ```mermaid
 erDiagram
@@ -110,7 +139,17 @@ erDiagram
     }
 ```
 
-The operations are the truth. `content` and `snapshots` could be calculated from them, and exist only for speed.
+The operations are the truth. `content` and `snapshots` could be calculated from them, and exist only for speed. This is **event
+sourcing**: store what happened, derive what is.
+
+| Key | What it does |
+|---|---|
+| `operations (document_id, revision)` primary | the order itself; two changes can't both be revision 9, and "what did I miss since 7?" is one range |
+| `operations (document_id, client_id, seq)` unique | a repeated request is recognised |
+| `snapshots (document_id, revision)` primary | "the newest snapshot before 90,123" is one lookup |
+| `shares (document_id, user_id)` primary | one role per person; the index on `user_id` lists what is shared with me |
+
+`content` changes in the same transaction as the new operation, so the text and the list can't disagree.
 
 ## 6. Deep dives
 
@@ -119,16 +158,44 @@ The operations are the truth. `content` and `snapshots` could be calculated from
 It walks through the whole text: `5` keeps 5 characters, `"hi"` inserts, `-3` deletes 3.
 `[5, " you", -6]` on `hello world` gives `hello you`.
 
+Why the whole text and not "insert at position 5"? Because one change can touch several places, and because the total length is a
+check: an operation for 11 characters can't be applied to a text of 12. A mistake shows up at once, not as a scrambled document
+an hour later.
+
 **Transform** takes two operations made on the same text and rewrites them so that each fits after the other:
 
 ```
 text + first + second'  ==  text + second + first'
 ```
 
+It walks through both at once. For `hello`, with Ana's `["oh, ", 5]` and Budi's `[5, "!"]`:
+
+| Step | Ana | Budi | Ana, to go after Budi | Budi, to go after Ana |
+|---|---|---|---|---|
+| Ana inserts `oh, ` | insert 4 | – | `"oh, "` | keep 4 (step over it) |
+| both keep `hello` | keep 5 | keep 5 | keep 5 | keep 5 |
+| Budi inserts `!` | – | insert 1 | keep 1 | `"!"` |
+| result | | | `["oh, ", 6]` | `[9, "!"]` |
+
+`hello` + Ana + Budi' = `oh, hello!`, and `hello` + Budi + Ana' = `oh, hello!`. And if both delete the same word? The second finds
+nothing left to delete, so nothing is deleted twice.
+
 That one rule is what makes everybody end up equal. The spec checks it with 2,000 random pairs. Both insert at the same
 place? The one the server had first comes first. Any rule works, as long as everyone uses the same.
 
 ### 6.2 The server decides the order: [`submit_operation.rb`](app/services/submit_operation.rb)
+
+```mermaid
+flowchart TD
+  A["change made on revision 7"] --> L["lock the document row, now at 9"]
+  L --> D{"same client_id and seq<br/>already saved?"}
+  D -- yes --> R["return that one, change nothing"]
+  D -- no --> B{"more than 2,000 behind?"}
+  B -- yes --> E["409, load it again"]
+  B -- no --> T["transform past 8, then past 9"]
+  T --> S["apply, save as revision 10,<br/>every 100th also as a snapshot"]
+  S --> C["commit, then tell everybody"]
+```
 
 Lock the document row, move the change past everything newer than its `base_revision`, append it as the next revision.
 The lock is short and per document, so it doesn't matter that it's one at a time.
@@ -143,6 +210,18 @@ Your typing is on screen before the server knows about it. So the browser keeps 
 1. `revision`: what the server confirmed;
 2. `inflight`: sent, no answer yet. **Only one at a time**;
 3. `buffer`: typed in the meantime, merged into one change (that's why 1,236 keystrokes became 867 operations in a test).
+
+```mermaid
+stateDiagram-v2
+  Saved --> Waiting : I type. Send it (inflight)
+  Waiting --> WaitingAndTyping : I type more (buffer)
+  WaitingAndTyping --> WaitingAndTyping : I type more, merged into the buffer
+  WaitingAndTyping --> Waiting : answer arrives. Send the buffer
+  Waiting --> Saved : answer arrives
+```
+
+Why only one in flight? The server transforms a change past other people's. If I had three on the way, the second would be made on a
+text the server has never seen, and it couldn't tell what to transform it against.
 
 Somebody else's change is moved past 2 and 3 before it's shown. **Offline is the same thing with a longer wait**: the
 buffer just gets bigger.
@@ -182,12 +261,25 @@ message on a second stream, and every open channel of that document checks again
 
 With a server anyway, plain text and short offline times, OT is the smaller solution. For offline-first apps, take Yjs.
 
-## 7. Bugs found on the way
+### 6.9 Two bugs worth knowing
 
 - **Spec green, server frozen.** The first test against the real server hung forever: three requests at once, each
   loading a piece of Rails the other one was holding. Development only, but found by backtrace, not by guessing
   (`kill -INFO <puma pid>` prints what every thread is doing).
 - **A visitor called "undefined".** Action Cable's ping looks like a message with a number in it. Only visible on screen.
+
+## 7. What happens when something breaks
+
+| Broken | Effect |
+|---|---|
+| My connection | I keep typing; it is sent when I'm back |
+| I close the tab while offline | what wasn't sent is **gone**: it is only in that tab's memory. Google Docs keeps it in the browser's storage |
+| The server dies before saving | no answer, the browser sends the same change again |
+| It dies after saving | same, and the server recognises it |
+| It dies between saving and telling the others | they notice within 5 seconds |
+| My rights are taken away while I type | the next change gets `403`, and the live stream stops |
+| My login ends (after an hour) | sending stops with an error. A real app renews the token in the background |
+| A bug makes two browsers differ | the lengths soon disagree and changes are refused. Better: compare a checksum now and then, and load again |
 
 ## 8. Scaling further
 
@@ -197,7 +289,36 @@ With a server anyway, plain text and short offline times, OT is the smaller solu
 3. **Redis or NATS instead of `NOTIFY`** when one Postgres can't pass on all messages.
 4. **Cursors on their own path.** They're most of the traffic and none of the value: drop them first under load.
 
-## 9. Run
+## 9. Trade-offs
+
+| Choice | What we get | What we pay |
+|---|---|---|
+| OT with a server | small data, simple rules | nothing works without that server |
+| One lock per document | a strict order, no gaps | hundreds of people typing in one document would queue |
+| Up by HTTP, down by WebSocket | every change gets a clear answer | two connections, and a change can arrive by both ways |
+| Every change is kept | any old version, and who wrote what | storage grows for ever |
+| One change in flight | simple, correct | on a slow line, others see my typing in bigger steps |
+
+## 10. Questions to expect
+
+**Why not send the whole text on every save?** The last one to save wins and everything the others typed is gone. Comparing texts (a *diff*
+and a merge) works for Git, where a person resolves conflicts. Nobody wants to do that while typing.
+
+**Why not lock the paragraph I'm in?** It works, and older systems did it. Then someone goes to lunch with the lock.
+
+**Two people replace the same word at the same time?** Both words end up in the text, next to each other. Everybody sees the same thing,
+and a person removes one. OT promises that all texts are *equal*, not that they make sense.
+
+**How does undo work?** Not "go back to the previous version": that would undo other people's typing. Take my own last change, reverse it, and transform it
+past everything since. This app doesn't have it.
+
+**How do bold text and headings fit in?** `keep 5` can carry attributes: `keep 5 {bold: true}`. Transform then also needs a rule for two
+people formatting the same word.
+
+**1,000 people open one document to read?** Reading is cheap: every change goes out to 1,000 connections. Cursors aren't: 1,000 people × 1,000 receivers.
+Google Docs stops showing them when a document is that busy.
+
+## 11. Run
 
 Needs Postgres. No Redis. Node for one spec and the fuzz test.
 
@@ -208,3 +329,6 @@ bin/rails server               # :8109
 node script/fuzz.mjs 5 10      # 5 people, 10 seconds, random typing, lost answers, dropped connections
 bundle exec rspec
 ```
+
+To read the code: [`ot.rb`](app/services/ot.rb), [`submit_operation.rb`](app/services/submit_operation.rb), then
+[`client.js`](public/client.js).
