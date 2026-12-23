@@ -61,3 +61,19 @@ jobs:
       - run: bin/rubocop -f github
       - run: bundle exec rspec
       - run: bundle exec ruby script/demo.rb
+
+  order-book:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: order-book
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          working-directory: order-book
+      - run: bin/bundler-audit check --update
+      - run: bin/rubocop -f github
+      - run: bundle exec rspec
+      - run: bundle exec ruby script/demo.rb
