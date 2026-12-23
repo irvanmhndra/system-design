@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# The page. bin/console PORT COORDINATOR SHARDS
+require "bundler/setup"
+require "puma"
+require "puma/configuration"
+require "puma/launcher"
+require_relative "../lib/transactions"
+require_relative "../lib/transactions/console"
+
+port, coordinator, shards = ARGV
+abort "bin/console PORT COORDINATOR SHARDS" unless shards
+Puma::Launcher.new(Puma::Configuration.new do |config|
+  config.app Transactions::Console.new(coordinator, shards)
+  config.bind "tcp://127.0.0.1:#{port}"
+  config.threads 8, 8
+  config.quiet
+end).run

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed transactions</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>A bank on three shards</h1>
+    <p id="summary"></p>
+  </header>
+  <p id="error" role="alert"></p>
+  <div class="top">
+    <section>
+      <h2>Move money</h2>
+      <form id="transfer">
+        <label>From <select name="from"></select></label>
+        <label>To <select name="to"></select></label>
+        <label>Amount <input name="amount" type="number" min="1" max="1000000" value="100" required></label>
+        <fieldset>
+          <legend>How</legend>
+          <label class="choice"><input type="radio" name="mode" value="2pc" checked> Two-phase commit</label>
+          <label class="choice"><input type="radio" name="mode" value="saga"> Saga</label>
+        </fieldset>
+        <div class="buttons"><button name="send">Send</button><button name="audit" class="quiet" type="button">Audit</button></div>
+      </form>
+      <p id="result" role="status"></p>
+    </section>
+    <section>
+      <h2>Coordinator <span id="coordinator-state" class="state"></span></h2>
+      <div id="coordinator"></div>
+      <div class="arm">
+        <label>Let it die at the next
+          <select id="failpoint">
+            <option value="">nowhere</option>
+            <option value="after_votes">after the votes, before deciding</option>
+            <option value="after_decision">right after writing the decision</option>
+            <option value="mid_commit">between telling the two shards</option>
+            <option value="saga_after_debit">in a saga, after the debit</option>
+          </select>
+        </label>
+        <button id="arm" class="quiet" type="button">Set</button>
+      </div>
+    </section>
+  </div>
+  <div id="shards"></div>
+  <p class="hint">A highlighted account is locked by a two-phase transaction; a promise that waits longer than 1.5 s is in doubt and asks the coordinator. A00 to A29 sit on shard <i>number mod 3</i>; A07, A17 and A27 are closed: money can leave them, not arrive. <code>bin/cluster</code> prints the processes to kill or freeze.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,36 @@
+#!/usr/bin/env ruby
+# Three shards, the coordinator and the page. Whatever dies is started again 2 s later,
+# like a supervisor would. Ctrl-C stops everything.
+root = File.expand_path("..", __dir__)
+data = ENV.fetch("DATA_DIR", "data")
+shards = (8201..8203).map { |port| "127.0.0.1:#{port}" }
+commands = shards.each_with_index.to_h { |address, i| [ "shard #{i}", "bin/shard #{i} #{address.split(':').last} #{data}/shard-#{i} 127.0.0.1:8204" ] }
+commands["coordinator"] = "bin/coordinator 8204 #{data}/coordinator #{shards.join(',')}"
+commands["page"] = "bin/console 8200 127.0.0.1:8204 #{shards.join(',')}"
+
+$stdout.sync = true
+pids = {}
+stopping = false
+lock = Mutex.new
+threads = commands.map do |name, command|
+  Thread.new do
+    until stopping
+      pid = spawn(*command.split, chdir: root, pgroup: true)
+      lock.synchronize { pids[name] = pid }
+      puts "#{name.ljust(11)} process #{pid}: #{command}"
+      Process.wait(pid)
+      break if stopping
+
+      puts "#{name} stopped; starting it again in 2 s"
+      sleep 2
+    end
+  end
+end
+puts "http://localhost:8200"
+%w[INT TERM].each do |signal|
+  trap(signal) do
+    stopping = true
+    pids.each_value { |pid| Process.kill("CONT", pid) && Process.kill("TERM", pid) rescue nil }
+  end
+end
+threads.each(&:join)
