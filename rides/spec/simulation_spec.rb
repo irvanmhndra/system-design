@@ -30,4 +30,12 @@ RSpec.describe "Rides under failures" do
       end
     end
   end
+
+  it "charges every ride, however long the wallet is away" do
+    world = World.new(seed: 1, chaos: { wallet_lost: 1 }, drivers: 25, riders: 1.5)
+    world.run(120)
+    world.drain
+    expect(world.flows.map { |flow| flow.dig("result", "status") }).not_to include("failed")
+    expect(Rides::Check.problems(world.flows, world.city.rides, world.wallet.charges)).to eq([])
+  end
 end

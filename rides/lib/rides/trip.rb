@@ -25,8 +25,9 @@ module Rides
 
       answer = w.wait_signal("answer:#{found['driver']}", timeout: ANSWER_WITHIN)
       # A yes is not enough: if the shard restarted and forgot the offer, the driver
-      # may have taken another trip since.
-      if answer&.fetch("accept", false) && w.activity("assign", found, w.id)
+      # may have taken another trip since. And if it doesn't answer, only it knows
+      # whether the driver is ours, so nobody else is asked meanwhile.
+      if answer&.fetch("accept", false) && w.activity("assign", found, w.id, forever: true)
         driver = found
         break
       end
@@ -35,11 +36,12 @@ module Rides
     return { "status" => "no_driver", "tried" => tried.size } unless driver
 
     dropped = w.wait_signal("dropped:#{driver['driver']}", timeout: RIDE_WITHIN)
-    release(w, driver)
+    # Until the shard has heard it: a driver whose trip never ends gets no other.
+    w.activity("release", driver, w.id, forever: true)
     return { "status" => "driver_lost", "driver" => driver["driver"] } unless dropped
 
     fare = Rides.fare(from, to) # no activity needed: the same answer every time
-    w.activity("charge", w.id, rider, fare)
+    w.activity("charge", w.id, rider, fare, forever: true) # the wallet may be away for hours
     { "status" => "completed", "driver" => driver["driver"], "fare" => fare, "tried" => tried.size }
   end
 

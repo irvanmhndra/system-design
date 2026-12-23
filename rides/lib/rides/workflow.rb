@@ -31,12 +31,13 @@ module Rides
       end
     end
 
-    # Have something done by a worker; its result once it is done.
-    def activity(name, *args)
+    # Have something done by a worker; its result once it is done. After some tries it
+    # counts as failed. forever: for what must happen in the end, like taking the fare.
+    def activity(name, *args, forever: false)
       args = JSON.parse(JSON.generate(args))
       seq = (@seq += 1)
       unless (asked = @steps[seq])
-        @commands << { "do" => "activity", "seq" => seq, "name" => name, "args" => args }
+        @commands << { "do" => "activity", "seq" => seq, "name" => name, "args" => args }.merge(forever ? { "forever" => true } : {})
         suspend
       end
       expect(asked, seq, "activity_scheduled", name)

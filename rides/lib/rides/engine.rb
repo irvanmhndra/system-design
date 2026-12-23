@@ -9,7 +9,7 @@ module Rides
   class Engine
     DECISION_LEASE = 2.0
     ACTIVITY_LEASE = 3.0
-    MAX_ATTEMPTS = 12
+    MAX_ATTEMPTS = 12 # unless the workflow said forever
     RETRY_AFTER = 0.2 # doubled after every failed try, up to RETRY_AT_MOST
     RETRY_AT_MOST = 2.0
     RETRY_DECISION_AFTER = 2.0
@@ -82,7 +82,7 @@ module Rides
         seq = command["seq"]
         case command["do"]
         when "activity"
-          event(id, "type" => "activity_scheduled", "seq" => seq, "name" => command["name"], "args" => command["args"]) unless flow["steps"][seq]
+          event(id, "type" => "activity_scheduled", "seq" => seq, "name" => command["name"], "args" => command["args"], "forever" => command["forever"] == true) unless flow["steps"][seq]
         when "timer"
           event(id, "type" => "timer_started", "seq" => seq, "name" => command["name"], "fire_at" => @clock.() + command["seconds"]) unless flow["steps"][seq]
         when "cancel_timer"
@@ -211,7 +211,7 @@ module Rides
       task = @activities[key]
       task["lease"] = nil
       task["error"] = error
-      if task["attempt"] >= MAX_ATTEMPTS
+      if task["attempt"] >= MAX_ATTEMPTS && !task["forever"]
         event(key[0], "type" => "activity_failed", "seq" => key[1], "error" => error)
       else
         task["ready_at"] = @clock.() + [ RETRY_AFTER * 2**(task["attempt"] - 1), RETRY_AT_MOST ].min
@@ -242,7 +242,7 @@ module Rides
       when "started", "signal" then @needs[id] = true
       when "activity_scheduled"
         flow["steps"][seq] = event
-        @activities[[ id, seq ]] = { "name" => event["name"], "args" => event["args"], "attempt" => 0, "ready_at" => 0, "lease" => nil }
+        @activities[[ id, seq ]] = { "name" => event["name"], "args" => event["args"], "forever" => event["forever"], "attempt" => 0, "ready_at" => 0, "lease" => nil }
       when "timer_started"
         flow["steps"][seq] = event
         @timers[[ id, seq ]] = event["fire_at"]
