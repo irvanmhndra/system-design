@@ -278,4 +278,17 @@ RSpec.describe "Issues" do
       expect(eng.issues.maximum("length(rank)")).to eq(Rank::WIDTH)
     end
   end
+
+  it "doesn't let an epic with issues under it become something else" do
+    epic = new_issue(issue_type: "epic")
+    new_issue(parent: epic.key)
+    api_patch "/v1/issues/#{epic.key}", ana, params: { version: 0, issue_type: "story" }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(epic.reload.issue_type).to eq("epic")
+  end
+
+  it "refuses story points that don't fit" do
+    api_post "/v1/projects/#{eng.key}/issues", ana, params: { title: "Huge", story_points: 3_000_000_000 }
+    expect(response).to have_http_status(:unprocessable_content)
+  end
 end

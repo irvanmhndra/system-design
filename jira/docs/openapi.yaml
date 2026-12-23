@@ -261,7 +261,7 @@ paths:
                 priority: { type: string }
                 assignee: { type: string }
                 parent: { type: string }
-                story_points: { type: integer }
+                story_points: { type: integer, minimum: 0, maximum: 1000 }
       responses:
         "201":
           description: Created
@@ -653,7 +653,7 @@ paths:
                 title: { type: string }
                 description: { type: string, nullable: true }
                 priority: { type: string }
-                story_points: { type: integer, nullable: true }
+                story_points: { type: integer, minimum: 0, maximum: 1000, nullable: true }
                 issue_type: { type: string }
                 assignee: { type: string, nullable: true }
                 parent: { type: string, nullable: true }
@@ -1095,7 +1095,7 @@ components:
         reporter: { $ref: "#/components/schemas/UserSummary" }
         sprint_id: { type: integer, nullable: true }
         parent_key: { type: string, nullable: true }
-        story_points: { type: integer, nullable: true }
+        story_points: { type: integer, minimum: 0, maximum: 1000, nullable: true }
         rank: { type: string, description: "Sort issues by this, byte by byte" }
         resolved_at: { type: string, format: date-time, nullable: true }
         version: { type: integer, description: "Send this back when you PATCH" }
