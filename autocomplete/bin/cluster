@@ -1,0 +1,20 @@
+#!/usr/bin/env ruby
+# The pipeline and the shard nodes, for development: SHARDS (3) x REPLICAS (2)
+# nodes from port 8140 on. Ctrl-C stops them all.
+Dir.chdir(File.expand_path("..", __dir__))
+shards = Integer(ENV.fetch("SHARDS", 3))
+commands = [ [ "bin/pipeline" ] ]
+Integer(ENV.fetch("REPLICAS", 2)).times do |replica|
+  shards.times { |shard| commands << [ "bin/node", "--shard", shard.to_s, "--port", (8140 + replica * 10 + shard).to_s ] }
+end
+pids = commands.map { |command| Process.spawn(*command) }
+%w[INT TERM].each do |signal|
+  trap(signal) do
+    pids.each do |pid|
+      Process.kill("TERM", pid)
+    rescue Errno::ESRCH
+      nil
+    end
+  end
+end
+pids.each { |pid| Process.wait(pid) }

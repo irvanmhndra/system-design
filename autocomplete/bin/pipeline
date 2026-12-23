@@ -1,0 +1,4 @@
+#!/usr/bin/env ruby
+# Moves counts to Postgres, builds new versions, brings them into service.
+require_relative "../config/environment"
+Pipeline.new.run

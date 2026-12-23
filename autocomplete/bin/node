@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+# Serves one shard of the phrases.  bin/node --shard 0 --port 8140
+require_relative "../config/environment"
+option = ->(name) { Integer(ARGV.fetch(ARGV.index(name) + 1)) }
+ShardNode.new(shard: option["--shard"], port: option["--port"]).run
