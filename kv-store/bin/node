@@ -1,0 +1,76 @@
+#!/usr/bin/env ruby
+# Runs one node.
+#
+#   bin/node n1 --port 8121 --peer-port 8131 --cluster n1=127.0.0.1:8131,n2=127.0.0.1:8132
+#   bin/node n6 --port 8126 --peer-port 8136 --join 127.0.0.1:8131
+#
+# After the first start it remembers the cluster, and both options are ignored.
+require "bundler/setup"
+require "optparse"
+require "puma"
+require_relative "../lib/kv_store"
+require_relative "../lib/kv_store/http"
+
+options = { host: "127.0.0.1" }
+OptionParser.new do |parser|
+  parser.on("--port PORT", Integer)
+  parser.on("--peer-port PORT", Integer)
+  parser.on("--host HOST")
+  parser.on("--data DIR")
+  parser.on("--cluster LIST")
+  parser.on("--join ADDRESS")
+end.parse!(into: options)
+id = ARGV.fetch(0) { abort "bin/node ID --port 8121 --peer-port 8131 (--cluster LIST | --join ADDRESS)" }
+
+node = KvStore::Node.new(id:, dir: options[:data] || "tmp/data/#{id}", address: "#{options[:host]}:#{options[:"peer-port"]}",
+  network: KvStore::HttpNetwork.new)
+
+# The others must be able to reach this node before it introduces itself.
+servers = [
+  [ KvStore::PeerApp.new(node), options[:"peer-port"], 32 ],
+  [ KvStore::ClientApp.new(node, chaos: ENV["KV_CHAOS"] == "1"), options[:port], 16 ]
+]
+puma = lambda do |app, port, threads|
+  Puma::Server.new(app, nil, min_threads: 4, max_threads: threads).tap do |server|
+    server.add_tcp_listener(options[:host], port)
+    server.run
+  end
+end
+peers = puma.call(*servers.first)
+
+unless node.membership.known?
+  if options[:cluster]
+    node.found_cluster(options[:cluster].split(",").to_h { |pair| pair.split("=") })
+  elsif options[:join]
+    node.join(options[:join])
+  else
+    abort "#{id} is new: --cluster or --join is needed"
+  end
+end
+clients = puma.call(*servers.last)
+
+every = lambda do |seconds, &work|
+  Thread.new do
+    loop do
+      sleep seconds * rand(0.8..1.2) # so that nodes don't all do it at the same moment
+      work.call
+    rescue => e
+      warn "#{id}: #{e.class}: #{e.message} (#{e.backtrace.first})"
+    end
+  end
+end
+every.call(0.5) { node.gossip }
+every.call(0.5) { node.transition.step }
+every.call(1) { node.handoff.step }
+every.call(2) { node.repair.step }
+every.call(5) { node.storage.compact }
+every.call(3600) { node.purge }
+
+puts "#{id} on http://#{options[:host]}:#{options[:port]}"
+$stdout.flush
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << signal } }
+stop.pop
+clients.stop(true)
+peers.stop(true)
+node.close

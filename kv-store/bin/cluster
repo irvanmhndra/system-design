@@ -1,0 +1,16 @@
+#!/usr/bin/env ruby
+# Runs five nodes on this machine, on ports 8121 to 8125. Ctrl-C stops them.
+# Kill one with `kill -9` and start it again with the printed command.
+ids = (1..5).map { |i| "n#{i}" }
+cluster = ids.each_with_index.map { |id, i| "#{id}=127.0.0.1:#{8131 + i}" }.join(",")
+root = File.expand_path("..", __dir__)
+
+pids = ids.each_with_index.map do |id, i|
+  command = [ "bin/node", id, "--port", (8121 + i).to_s, "--peer-port", (8131 + i).to_s, "--cluster", cluster ]
+  pid = spawn({ "KV_CHAOS" => "1" }, *command, chdir: root, pgroup: true)
+  puts "#{id} is process #{pid}: KV_CHAOS=1 #{command.join(' ')}"
+  pid
+end
+
+%w[INT TERM].each { |signal| trap(signal) { pids.each { |pid| Process.kill("TERM", pid) rescue nil } } }
+Process.waitall
