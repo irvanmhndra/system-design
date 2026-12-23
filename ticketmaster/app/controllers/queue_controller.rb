@@ -14,8 +14,10 @@ class QueueController < ApplicationController
 
   # The server says when to ask again: far back in the line, that's rarely.
   # 100,000 people polling every second would be a second stampede.
+  # Before the sale it must be well below SHOW_UP_WITHIN: whoever asks a moment
+  # before the door opens is called at once, and has to come back in time.
   def render_answer(answer)
-    ask_again_in = answer.place && (event.on_sale? ? (answer.place / event.shoppers).clamp(2, 60) : 30)
+    ask_again_in = answer.place && (event.on_sale? ? (answer.place / event.shoppers).clamp(2, 60) : 15)
     render json: { status: answer.status, place: answer.place, ends_at: answer.ends_at, ask_again_in: }
   end
 end

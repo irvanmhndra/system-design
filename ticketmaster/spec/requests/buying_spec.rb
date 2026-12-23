@@ -25,6 +25,18 @@ RSpec.describe "Buying tickets" do
     expect(response).to have_http_status(:not_found)
   end
 
+  it "has people ask again before a call for them would run out" do
+    event.update!(on_sale_at: 1.minute.from_now)
+    enter
+    expect(json["ask_again_in"]).to be <= WaitingRoom::SHOW_UP_WITHIN - 10
+  end
+
+  it "refuses text that Postgres can't take" do
+    enter
+    order(section: "A\0", quantity: 1)
+    expect(failure).to eq([ 422, "invalid_body" ])
+  end
+
   it "doesn't let anyone skip the line" do
     order(section: "A", quantity: 1)
     expect(failure).to eq([ 403, "not_your_turn" ])
