@@ -189,7 +189,7 @@ POST /v1/projects/ENG/issues          Idempotency-Key: 5d1c…
 {"title": "Login fails on Safari", "issue_type": "bug", "priority": "high", "assignee": "budi"}
 
 201 {"id": 42, "key": "ENG-42", "title": "Login fails on Safari", "status": {"name": "To Do", "category": "todo", …},
-     "assignee": {"handle": "budi", …}, "sprint_id": null, "rank": "002p0000", "version": 0, …}
+     "assignee": {"handle": "budi", …}, "sprint_id": null, "rank": "00160000", "version": 0, …}
 ```
 
 Send `version` back with your edit. It is how the server knows whether you have seen the latest state.

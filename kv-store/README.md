@@ -112,7 +112,7 @@ GET /kv/cart
 200 {"key": "cart", "values": [["milk"]], "context": "eyJuMS0zZ…"}
 
 PUT /kv/cart {"value": ["milk", "eggs"], "context": "eyJuMS0zZ…"}
-200 {"versions": 1, "context": "eyJuMS0zZ…"}          one version: yours replaced the old one
+200 {"versions": 1, "context": "eyJuMS05Z…"}          one version: yours replaced the old one
 200 {"versions": 2, "context": null}                  someone else wrote too. Read again before the next write
 ```
 
