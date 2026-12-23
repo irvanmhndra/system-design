@@ -1,0 +1,490 @@
+openapi: 3.0.3
+info:
+  title: Video platform API
+  version: 1.0.0
+  description: |
+    Upload videos in resumable chunks, have them transcoded to adaptive HLS, and
+    play them through signed links.
+
+    - Authenticate with `Authorization: Bearer <token>`; `POST /v1/users` gives one.
+    - Every error is `{"error": {"code", "message"}}`; switch on `code`.
+    - `/media/...` is what a CDN would serve: signed links (`exp`, `sig`), no token.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8112
+    description: development
+tags:
+  - name: channels
+  - name: uploads
+  - name: videos
+  - name: media
+  - name: system
+security:
+  - bearerAuth: []
+
+paths:
+  /up:
+    get:
+      tags: [system]
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+  /v1/users:
+    post:
+      tags: [channels]
+      summary: "Create a channel; its token is shown once"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 50 }
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, name, token]
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  token: { type: string }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/me:
+    get:
+      tags: [channels]
+      summary: "The channel of the token"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Channel" }
+        "401": { $ref: "#/components/responses/E401" }
+  /v1/uploads:
+    post:
+      tags: [uploads]
+      summary: "Start a resumable upload"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, size, sha256]
+              properties:
+                filename: { type: string, maxLength: 255 }
+                size: { type: integer, description: "Bytes; at most 2 GB" }
+                sha256: { type: string, description: "Of the whole file, in hex; checked after the last byte" }
+                title: { type: string, maxLength: 100, description: "Default: the file name" }
+                visibility: { type: string, enum: [public, unlisted, private], default: private }
+      responses:
+        "201":
+          description: "Created; send the bytes with PATCH"
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/E401" }
+        "413": { $ref: "#/components/responses/E413" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/uploads/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    head:
+      tags: [uploads]
+      summary: "Where to go on after a broken connection"
+      responses:
+        "204":
+          description: "The offset the server has"
+          headers:
+            Upload-Offset:
+              schema: { type: string }
+            Upload-Length:
+              schema: { type: string }
+        "401":
+          description: "Missing or invalid token"
+        "404":
+          description: "Not found, or not yours"
+    get:
+      tags: [uploads]
+      summary: "An upload"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+    patch:
+      tags: [uploads]
+      summary: "Send bytes at the offset the server has"
+      parameters:
+        - { name: Upload-Offset, in: header, required: true, schema: { type: string }, description: "Must equal the upload's offset" }
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: { type: string, format: binary, description: "At most 8 MB" }
+      responses:
+        "200":
+          description: "Stored. When the offset reaches the size, the upload is complete and the video exists"
+          headers:
+            Upload-Offset:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409":
+          description: "offset_mismatch (go on from the Upload-Offset header), not_uploading, or upload_lost"
+          headers:
+            Upload-Offset:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/E413" }
+        "422":
+          description: "invalid, or checksum_mismatch (the file isn't the one announced; start again)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [uploads]
+      summary: "Abort an upload"
+      responses:
+        "204":
+          description: "Aborted"
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+  /v1/videos:
+    get:
+      tags: [videos]
+      summary: "The newest public videos"
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { $ref: "#/components/responses/VideoList" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/channels/{id}/videos:
+    get:
+      tags: [videos]
+      summary: "A channel's public videos; its owner sees all of them"
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { $ref: "#/components/responses/VideoList" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+  /v1/videos/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [videos]
+      summary: "A video; its owner also sees the processing"
+      security: []
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoDetail" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+    patch:
+      tags: [videos]
+      summary: "Change title, description or visibility (owner)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 100 }
+                description: { type: string, maxLength: 5000 }
+                visibility: { type: string, enum: [public, unlisted, private] }
+      responses:
+        "200":
+          description: "Changed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoDetail" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+    delete:
+      tags: [videos]
+      summary: "Delete a video (owner); its files go shortly after"
+      responses:
+        "204":
+          description: "Deleted"
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+  /v1/videos/{id}/play:
+    get:
+      tags: [videos]
+      summary: "Signed links for the player"
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [master_url, thumbnail_url, expires_at, renditions]
+                properties:
+                  master_url: { type: string, description: "HLS master playlist" }
+                  thumbnail_url: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  renditions: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "409": { $ref: "#/components/responses/E409" }
+  /v1/videos/{id}/views:
+    post:
+      tags: [videos]
+      summary: "Count a view (the player sends it after 5 seconds of playing)"
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              properties:
+                session_id: { type: string, format: uuid, description: "One per browser; a session counts once an hour" }
+      responses:
+        "202":
+          description: "Taken; the count reaches the video within seconds"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [counted]
+                properties:
+                  counted: { type: boolean, description: "False when this session already counted within the hour" }
+        "401": { $ref: "#/components/responses/E401" }
+        "404": { $ref: "#/components/responses/E404" }
+        "422": { $ref: "#/components/responses/E422" }
+        "503": { $ref: "#/components/responses/E503" }
+  /media/{video_id}/master.m3u8:
+    get:
+      tags: [media]
+      summary: "HLS master playlist: the renditions that are ready"
+      security: []
+      parameters: [ { $ref: "#/components/parameters/VideoId" }, { $ref: "#/components/parameters/Exp" }, { $ref: "#/components/parameters/Sig" } ]
+      responses:
+        "200": { $ref: "#/components/responses/Playlist" }
+        "403": { description: "The link is wrong or expired" }
+        "404": { description: "No such video, or not ready" }
+  /media/{video_id}/thumbnail.jpg:
+    get:
+      tags: [media]
+      summary: "The thumbnail"
+      security: []
+      parameters: [ { $ref: "#/components/parameters/VideoId" }, { $ref: "#/components/parameters/Exp" }, { $ref: "#/components/parameters/Sig" } ]
+      responses:
+        "200":
+          description: "JPEG"
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "403": { description: "The link is wrong or expired" }
+        "404": { description: "Not there (yet)" }
+  /media/{video_id}/{rendition}/index.m3u8:
+    get:
+      tags: [media]
+      summary: "HLS playlist of one rendition (240p...) or of the audio track"
+      security: []
+      parameters: [ { $ref: "#/components/parameters/VideoId" }, { $ref: "#/components/parameters/Rendition" }, { $ref: "#/components/parameters/Exp" }, { $ref: "#/components/parameters/Sig" } ]
+      responses:
+        "200": { $ref: "#/components/responses/Playlist" }
+        "403": { description: "The link is wrong or expired" }
+        "404": { description: "No such rendition, or not ready" }
+  /media/{video_id}/{rendition}/{segment}:
+    get:
+      tags: [media]
+      summary: "A segment (MPEG-TS); never changes, cacheable forever"
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/VideoId" }
+        - { $ref: "#/components/parameters/Rendition" }
+        - { name: segment, in: path, required: true, schema: { type: string, pattern: "^seg_\\d{5}\\.ts$" } }
+        - { $ref: "#/components/parameters/Exp" }
+        - { $ref: "#/components/parameters/Sig" }
+      responses:
+        "200":
+          description: "MPEG-TS"
+          content:
+            video/mp2t:
+              schema: { type: string, format: binary }
+        "403": { description: "The link is wrong or expired" }
+        "404": { description: "Not there" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Cursor: { name: cursor, in: query, schema: { type: string }, description: "next_cursor of the page before" }
+    VideoId: { name: video_id, in: path, required: true, schema: { type: integer } }
+    Rendition: { name: rendition, in: path, required: true, schema: { type: string, example: 720p } }
+    Exp: { name: exp, in: query, required: true, schema: { type: string }, description: "Expiry, Unix seconds" }
+    Sig: { name: sig, in: query, required: true, schema: { type: string } }
+  responses:
+    E401:
+      description: "Missing or invalid token"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E404:
+      description: "Not found, or not yours to see"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E409:
+      description: "Not in a state that allows this"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E413:
+      description: "too_large"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E422:
+      description: "The request is invalid"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    E503:
+      description: "unavailable: try again shortly"
+      headers:
+        Retry-After:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Playlist:
+      description: "HLS playlist; its links carry the same signature"
+      content:
+        application/vnd.apple.mpegurl:
+          schema: { type: string }
+    VideoList:
+      description: "Newest first"
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [videos, next_cursor]
+            properties:
+              videos:
+                type: array
+                items: { $ref: "#/components/schemas/Video" }
+              next_cursor: { type: string, nullable: true }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+    Channel:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    Upload:
+      type: object
+      additionalProperties: false
+      required: [id, filename, size, offset, state, chunk_bytes, video_id, expires_at]
+      properties:
+        id: { type: integer }
+        filename: { type: string }
+        size: { type: integer }
+        offset: { type: integer, description: "Bytes the server has" }
+        state: { type: string, enum: [uploading, complete, failed, aborted, expired] }
+        chunk_bytes: { type: integer, description: "The largest chunk the server takes" }
+        video_id: { type: integer, nullable: true }
+        expires_at: { type: string, format: date-time }
+    Video:
+      type: object
+      additionalProperties: false
+      required: [id, title, visibility, state, channel, duration_seconds, view_count, thumbnail_url, published_at, created_at]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        visibility: { type: string, enum: [public, unlisted, private] }
+        state: { type: string, enum: [processing, ready, failed] }
+        channel: { $ref: "#/components/schemas/Channel" }
+        duration_seconds: { type: number, nullable: true }
+        view_count: { type: integer, description: "Seconds behind the views sent" }
+        thumbnail_url: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    VideoDetail:
+      allOf:
+        - $ref: "#/components/schemas/Video"
+        - type: object
+          required: [description, has_audio, renditions]
+          properties:
+            description: { type: string }
+            has_audio: { type: boolean, nullable: true }
+            renditions:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, width, height, state]
+                properties:
+                  name: { type: string }
+                  width: { type: integer }
+                  height: { type: integer }
+                  state: { type: string, enum: [pending, ready, failed] }
+            error: { type: string, nullable: true, description: "Owner only: why processing failed" }
+            processing:
+              type: object
+              description: "Owner only"
+              additionalProperties: false
+              required: [tasks_done, tasks_total]
+              properties:
+                tasks_done: { type: integer }
+                tasks_total: { type: integer }
