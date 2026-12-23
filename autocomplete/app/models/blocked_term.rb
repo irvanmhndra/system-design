@@ -1,0 +1,2 @@
+class BlockedTerm < ApplicationRecord
+end
