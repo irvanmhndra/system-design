@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order book</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Order book</h1>
+    <nav id="symbols"></nav>
+    <p id="last"></p>
+  </header>
+  <p id="error" role="alert"></p>
+  <div class="columns">
+    <section>
+      <h2>Book</h2>
+      <table id="book"><thead><tr><th>Price</th><th>Shares</th><th>Orders</th></tr></thead><tbody id="sell"></tbody><tbody id="gap"><tr><td colspan="3"></td></tr></tbody><tbody id="buy"></tbody></table>
+    </section>
+    <section>
+      <h2>Trades</h2>
+      <canvas id="chart" aria-label="Prices of the last trades"></canvas>
+      <table><thead><tr><th>Price</th><th>Shares</th><th>Time</th></tr></thead><tbody id="trades"></tbody></table>
+    </section>
+    <section id="mine">
+      <h2>You</h2>
+      <form id="join"><p>Play money and some shares are waiting for you.</p><button class="primary">Open an account</button></form>
+      <div id="account" hidden>
+        <p id="balance"></p>
+        <form id="order">
+          <div class="sides"><label><input type="radio" name="side" value="buy" checked> Buy</label><label><input type="radio" name="side" value="sell"> Sell</label></div>
+          <label>Kind
+            <select name="kind">
+              <option value="limit">Limit: at this price or better, else wait</option>
+              <option value="market">Market: now, at any price</option>
+              <option value="ioc">IOC: now what is there, no waiting</option>
+              <option value="fok">FOK: all of it now, or nothing</option>
+              <option value="post">Post: only wait, never trade at once</option>
+            </select>
+          </label>
+          <div class="pair">
+            <label>Price <input name="price" inputmode="numeric" autocomplete="off"></label>
+            <label>Shares <input name="quantity" inputmode="numeric" value="10" autocomplete="off"></label>
+          </div>
+          <button class="primary">Send order</button>
+        </form>
+        <p id="result" role="status"></p>
+        <h2>Your open orders</h2>
+        <ul id="orders"></ul>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

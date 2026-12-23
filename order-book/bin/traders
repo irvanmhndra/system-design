@@ -1,0 +1,71 @@
+#!/usr/bin/env ruby
+# People to trade with, for the page. Four always offer to buy and to sell a bit
+# around what they think a share is worth; three buy or sell whatever is there.
+require "json"
+require "net/http"
+
+$stdout.sync = true
+HOST = "127.0.0.1".freeze
+PORT = Integer(ENV.fetch("PORT", 8140))
+SYMBOLS = %w[KOPI SATE BATIK].freeze
+WORTH = { "KOPI" => 1_500.0, "SATE" => 4_200.0, "BATIK" => 780.0 } # rubocop:disable Style/MutableConstant -- it moves
+
+class Trader
+  def initialize(name)
+    @name = name
+    @waiting = Hash.new { |hash, symbol| hash[symbol] = [] }
+  end
+
+  def call(method, path, body = nil)
+    @http ||= Net::HTTP.start(HOST, PORT, open_timeout: 1, read_timeout: 6)
+    request = Net::HTTP.const_get(method).new(path)
+    request["Authorization"] = "Bearer #{@token}" if @token
+    request.body = body.to_json if body
+    response = @http.request(request)
+    raise IOError, "server says #{response.code}" if response.code.to_i >= 500
+
+    JSON.parse(response.body)
+  end
+
+  def order(symbol, side, kind, quantity, price = nil)
+    call("Post", "/v1/orders", { symbol:, side:, kind:, quantity:, price: })["order"]
+  end
+
+  def run(work)
+    loop do
+      @token ||= call("Post", "/v1/accounts", { name: @name })["token"]
+      send(work)
+    rescue SystemCallError, IOError, Net::OpenTimeout, Net::ReadTimeout => e
+      puts "#{@name}: #{e.class}"
+      @http = nil
+      sleep 1
+    end
+  end
+
+  def quote
+    symbol = SYMBOLS.sample
+    @waiting[symbol].each { |id| call("Delete", "/v1/orders/#{id}") }
+    worth = WORTH[symbol]
+    @waiting[symbol] = 3.times.flat_map do |i|
+      away = worth * (0.001 + 0.0015 * i + rand * 0.001)
+      [ order(symbol, "buy", "limit", rand(5..40), (worth - away).floor), order(symbol, "sell", "limit", rand(5..40), (worth + away).ceil) ]
+    end.compact.map { |placed| placed["id"] }
+    sleep rand(0.2..0.6)
+  end
+
+  def take
+    symbol = SYMBOLS.sample
+    order(symbol, %w[buy sell].sample, "market", rand(1..30))
+    sleep rand(0.2..1.2)
+  end
+end
+
+threads = 4.times.map { |i| Thread.new { Trader.new("maker #{i + 1}").run(:quote) } } + 3.times.map { |i| Thread.new { Trader.new("taker #{i + 1}").run(:take) } }
+threads << Thread.new do
+  loop do
+    WORTH.each_key { |symbol| WORTH[symbol] *= 1 + rand(-0.0012..0.0012) }
+    sleep 0.3
+  end
+end
+%w[INT TERM].each { |signal| trap(signal) { exit!(0) } }
+threads.each(&:join)
