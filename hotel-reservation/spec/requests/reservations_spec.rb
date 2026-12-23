@@ -115,6 +115,27 @@ RSpec.describe "Hotel reservations" do
       expect(results.tally).to eq(:booked => 1, "sold_out" => 3)
       expect(last_room.inventories.where(date: check_in...check_out).pluck(:reserved)).to eq([ 1, 1 ])
     end
+
+    it "can expire holds while somebody books the same nights, without a deadlock" do
+      RoomInventory.open!(deluxe, from: Date.current, to: Date.current + 60)
+      book = lambda do |key, from, to|
+        Reservations::Create.call(idempotency_key: key, room_type_id: deluxe.id, check_in: from, check_out: to,
+                                  rooms: 1, guest_name: "Ana", guest_email: "a@example.com").first
+      end
+      # The later nights expire first, so the job goes through the nights in the opposite order of a booking.
+      book.call("late nights", check_in + 2, check_in + 4).update!(expires_at: 2.minutes.ago)
+      book.call("early nights", check_in, check_in + 2).update!(expires_at: 1.minute.ago)
+
+      allow(Reservations::Lifecycle).to receive(:expire_now).and_wrap_original do |original, reservation|
+        original.call(reservation)
+        sleep 0.3 # long enough for the booking to start
+      end
+      job = Thread.new { ActiveRecord::Base.connection_pool.with_connection { ExpireReservationsJob.new.perform } }
+      sleep 0.15
+      expect(book.call("all four", check_in, check_in + 4).status).to eq("pending")
+      job.join
+      expect(deluxe.inventories.where(date: check_in...check_in + 4).order(:date).pluck(:reserved)).to eq([ 1, 1, 1, 1 ])
+    end
   end
 
   describe "browsing" do
