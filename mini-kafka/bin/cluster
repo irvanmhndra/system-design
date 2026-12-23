@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# Three brokers, the controller and the page. Ctrl-C stops them.
+# Kill one with `kill -9`, freeze it with `kill -STOP`, start it with the printed command.
+root = File.expand_path("..", __dir__)
+data = ENV.fetch("DATA_DIR", "data")
+brokers = [ 8151, 8152, 8153 ]
+commands = { "controller" => "bin/controller 8154 #{data}/controller" }
+brokers.each.with_index(1) { |port, id| commands["broker #{id}"] = "bin/broker #{id} #{port} 8154 #{data}/broker-#{id}" }
+commands["page"] = "bin/console 8150 #{brokers.map { |port| "127.0.0.1:#{port}" }.join(',')}"
+
+$stdout.sync = true
+pids = commands.map do |name, command|
+  spawn(*command.split, chdir: root, pgroup: true).tap { |pid| puts "#{name.ljust(10)} process #{pid}: #{command}" }
+end
+puts "http://localhost:8150"
+%w[INT TERM].each { |signal| trap(signal) { pids.each { |pid| Process.kill("CONT", pid) && Process.kill("TERM", pid) rescue nil } } }
+Process.waitall

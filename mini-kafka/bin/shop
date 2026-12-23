@@ -1,0 +1,33 @@
+#!/usr/bin/env ruby
+# Something to look at: a shop that writes down its orders, a kitchen of three that
+# cooks them, and one who counts the money. The two groups don't know of each other.
+require "bundler/setup"
+require_relative "../lib/mini_kafka"
+
+$stdout.sync = true
+BROKERS = ENV.fetch("BROKERS", "127.0.0.1:8151,127.0.0.1:8152,127.0.0.1:8153").freeze
+begin
+  MiniKafka::Cluster.new(BROKERS).create_topic("orders", partitions: 6, retention: { bytes: 50 << 20 })
+rescue MiniKafka::Refused => e
+  abort e.message unless e.code == "topic_exists"
+end
+
+threads = 3.times.map { |i| [ "kitchen", 0.03, i ] }.push([ "money", 0, 0 ]).map do |group, work, i|
+  Thread.new do
+    count = 0
+    MiniKafka::Consumer.new(BROKERS, group:, topics: "orders").each do |record|
+      sleep work
+      puts "#{group} #{i + 1}: #{count} done, now #{record.partition}-#{record.offset} #{record.value}" if ((count += 1) % 100).zero?
+    end
+  end
+end
+threads << Thread.new do
+  producer = MiniKafka::Producer.new(BROKERS)
+  loop do
+    customer = "customer-#{rand(1..40)}"
+    producer.send("orders", JSON.generate({ "customer" => customer, "eats" => %w[nasi-goreng sate bakso gado-gado].sample, "rupiah" => rand(15..60) * 1000 }), key: customer)
+    sleep rand * 0.08
+  end
+end
+%w[INT TERM].each { |signal| trap(signal) { exit!(0) } }
+threads.each(&:join)

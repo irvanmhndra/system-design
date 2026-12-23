@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mini Kafka</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header><h1>Mini Kafka</h1><nav id="topics"></nav></header>
+  <p id="error" role="alert"></p>
+  <div id="brokers"></div>
+  <section>
+    <h2>Partitions <small>each box is a copy: how far it is</small></h2>
+    <div id="partitions"></div>
+  </section>
+  <div class="columns">
+    <section>
+      <h2>Groups</h2>
+      <div id="groups"></div>
+    </section>
+    <section>
+      <h2>Messages</h2>
+      <form id="send">
+        <label>Key <input name="key" autocomplete="off" maxlength="100"></label>
+        <label>Message <input name="value" autocomplete="off" required maxlength="1000"></label>
+        <button>Send</button>
+      </form>
+      <p id="result" role="status"></p>
+      <ul id="messages"></ul>
+    </section>
+  </div>
+</main>
+</body>
+</html>

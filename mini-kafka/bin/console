@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# The page. bin/console PORT BROKER[,BROKER...]
+require "bundler/setup"
+require "puma"
+require "puma/configuration"
+require "puma/launcher"
+require_relative "../lib/mini_kafka"
+require_relative "../lib/mini_kafka/console"
+
+port, brokers = ARGV
+abort "bin/console PORT BROKER[,BROKER...]" unless brokers
+Puma::Launcher.new(Puma::Configuration.new do |config|
+  config.app MiniKafka::Console.new(brokers)
+  config.bind "tcp://127.0.0.1:#{port}"
+  config.threads 8, 8
+  config.quiet
+end).run
