@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [ url-shortener, twitter, hotel-reservation, logging-service, jira, drive, notifications, ticketmaster, web-crawler, docs-collab, ad-clicks, youtube, autocomplete ]
+        app: [ url-shortener, twitter, hotel-reservation, logging-service, jira, drive, notifications, ticketmaster, web-crawler, docs-collab, ad-clicks, youtube, autocomplete, payments ]
     runs-on: ubuntu-latest
     defaults:
       run:
