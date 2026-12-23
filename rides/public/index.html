@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rides at scale</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Rides in three cities</h1>
+    <p id="summary"></p>
+  </header>
+  <p id="error" role="alert"></p>
+  <div id="maps"></div>
+  <div class="row">
+    <section>
+      <h2>Trips <span class="dim small">newest first; pick one</span></h2>
+      <ul id="trips" class="trips"></ul>
+    </section>
+    <section>
+      <h2>Its history <span id="picked" class="dim small"></span></h2>
+      <p class="dim small">The workflow code is run again from the top every time something happens; this list is all it remembers.</p>
+      <ol id="history"></ol>
+    </section>
+  </div>
+  <div class="row three">
+    <section>
+      <h2>Workers</h2>
+      <ul id="workers"></ul>
+    </section>
+    <section>
+      <h2>Shards</h2>
+      <ul id="shards"></ul>
+    </section>
+    <section>
+      <h2>Wallet</h2>
+      <div id="wallet"></div>
+    </section>
+  </div>
+  <p class="hint">Big hexagons are 8 km and say which shard owns a place; Jakarta has two. Dots are drivers: <span class="free">free</span>, <span class="busy">busy</span>, <span class="silent">not heard from</span>. <code>bin/cluster</code> prints the processes to kill or freeze, and starts what dies again after 2 s.</p>
+</main>
+</body>
+</html>
