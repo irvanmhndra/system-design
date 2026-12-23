@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+# Copies the log into the archive files.  bin/archiver [--max 4]
+require_relative "../config/environment"
+max = ARGV.include?("--max") ? Integer(ARGV[ARGV.index("--max") + 1]) : Pipeline.settings.partitions
+Worker.run(Archiver, max:)
