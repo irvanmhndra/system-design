@@ -41,3 +41,20 @@ jobs:
       - run: bin/rubocop -f github
       - run: bin/rails db:create db:schema:load
       - run: bundle exec rspec
+
+  # Plain Ruby: no Rails, no database.
+  kv-store:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kv-store
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          working-directory: kv-store
+      - run: bin/bundler-audit check --update
+      - run: bin/rubocop -f github
+      - run: bundle exec rspec
+      - run: bundle exec ruby script/demo.rb
