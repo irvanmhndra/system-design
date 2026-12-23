@@ -1,0 +1,220 @@
+openapi: 3.0.3
+info:
+  title: Rate limiter
+  version: 1.0.0
+  description: |
+    Endpoints with limits. The rules are in `config/limits.yml`; `/v1/limits` shows them.
+
+    - `RateLimit-Limit`, `-Remaining` and `-Reset` (seconds) describe the rule that is
+      closest to refusing.
+    - `429` comes with `Retry-After` in seconds. Before that, trying again is useless.
+      Add a little random time, or everybody comes back at the same moment.
+    - Send an API key as `Authorization: Bearer ...` for the limits of its plan. The demo
+      has `demo-free` and `demo-pro`; an unknown key counts by address.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8120
+    description: development
+security:
+  - {}
+  - api_key: []
+
+paths:
+  /up:
+    get:
+      summary: "Liveness check"
+      responses:
+        "200": { description: "OK" }
+  /api/fixed-window:
+    get:
+      summary: "10 in 10 seconds of the clock"
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/sliding-log:
+    get:
+      summary: "10 in any 10 seconds, exact"
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/sliding-window:
+    get:
+      summary: "10 in any 10 seconds, estimated from two counters"
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/token-bucket:
+    get:
+      summary: "10 at once, then one a second"
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/search:
+    get:
+      summary: "Limits by plan, and one for everybody together"
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/report:
+    get:
+      summary: "Slow: at most 2 at the same time"
+      parameters:
+        - { name: ms, in: query, schema: { type: integer, default: 1000, maximum: 10000 } }
+      responses:
+        "200":
+          description: "Let through"
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/Limit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/Remaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/Reset" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/login:
+    post:
+      summary: "Limits by address and by account. Nobody ever gets in"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Limited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/limits:
+    get:
+      summary: "The rules, and what this process has done"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [rules, redis, counts]
+                properties:
+                  redis: { type: string, enum: [ok, away] }
+                  counts: { type: object, additionalProperties: { type: integer } }
+                  rules:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, for, by, algorithm, limit, per_seconds, cost, burst, without_redis, shadow, lease, plans]
+                      properties:
+                        name: { type: string }
+                        for: { type: array, items: { type: string } }
+                        by: { type: string, enum: [caller, ip, account, everyone] }
+                        algorithm: { type: string, enum: [token_bucket, sliding_window, sliding_log, fixed_window, concurrency] }
+                        limit: { type: integer }
+                        per_seconds: { type: number }
+                        cost: { type: integer }
+                        burst: { type: integer, nullable: true }
+                        without_redis: { type: string, enum: [allow, deny, local] }
+                        shadow: { type: boolean }
+                        lease: { type: integer }
+                        plans: { type: object }
+
+components:
+  securitySchemes:
+    api_key: { type: http, scheme: bearer }
+  headers:
+    Limit: { schema: { type: string, pattern: "^[0-9]+$" }, description: "How many at once at most" }
+    Remaining: { schema: { type: string, pattern: "^[0-9]+$" } }
+    Reset: { schema: { type: string, pattern: "^[0-9]+$" }, description: "Seconds until all of it is there again" }
+  schemas:
+    Ok:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    Error:
+      description: "error.code says what is wrong"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Limited:
+      description: "rate_limited: wait for Retry-After seconds"
+      headers:
+        Retry-After: { required: true, schema: { type: string, pattern: "^[0-9]+$" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: "unavailable: the counters are away, and this endpoint doesn't open without them"
+      headers:
+        Retry-After: { required: true, schema: { type: string, pattern: "^[0-9]+$" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
