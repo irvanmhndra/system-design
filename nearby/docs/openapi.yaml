@@ -1,0 +1,343 @@
+openapi: 3.0.3
+info:
+  title: Nearby
+  version: 1.0.0
+  description: |
+    Riders look for a driver nearby.
+
+    - Open an account with `POST /v1/riders` or `/v1/drivers`; the token goes into
+      `Authorization: Bearer ...`.
+    - Drivers send their place every 4 seconds. The answer holds their trip: an offer
+      (`offered`, answer before `offer_expires_at`) or the one they are on.
+    - Riders ask for `GET /v1/trips/{id}` until somebody comes.
+    - Repeating a request is always safe. `409` says what the trip is by now.
+
+    This file is the contract: every response in the request specs is validated
+    against it (committee).
+servers:
+  - url: http://localhost:8130
+    description: development
+security:
+  - token: []
+
+paths:
+  /up:
+    get:
+      summary: "Liveness check"
+      security: []
+      responses:
+        "200": { description: "OK" }
+  /v1/riders:
+    post:
+      summary: "Open an account. The token is shown once"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 50 }
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/drivers:
+    post:
+      summary: "Open an account. The token is shown once"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 50 }
+      responses:
+        "201":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/driver/location:
+    put:
+      summary: "I am here. Answers with my trip"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng, number]
+              properties:
+                lat: { type: number }
+                lng: { type: number }
+                number: { type: integer, description: "Rises with every message of this phone. Its clock in milliseconds will do." }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DriverState" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/driver/offline:
+    post:
+      summary: "No more offers"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng, number]
+              properties:
+                lat: { type: number }
+                lng: { type: number }
+                number: { type: integer, description: "Rises with every message of this phone. Its clock in milliseconds will do." }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DriverState" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/nearby:
+    get:
+      summary: "Free drivers around, for the map: at most 10, about 100 m exact"
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [drivers]
+                properties:
+                  drivers: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Place" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips:
+    post:
+      summary: "I need a driver. With a trip already on, returns that one (200)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pickup, dropoff]
+              properties:
+                pickup: { $ref: "#/components/schemas/Place" }
+                dropoff: { $ref: "#/components/schemas/Place" }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "201": { $ref: "#/components/responses/Trip" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}:
+    get:
+      summary: "My trip, as its rider or driver"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}/cancel:
+    post:
+      summary: "Rider: not any more. Until the ride starts"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}/accept:
+    post:
+      summary: "Driver: I will come"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}/start:
+    post:
+      summary: "Driver: the rider is in"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}/complete:
+    post:
+      summary: "Driver: we are there"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { $ref: "#/components/responses/Trip" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/trips/{id}/decline:
+    post:
+      summary: "Driver: not me. Also after accepting"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: "It goes to somebody else" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/demo/world:
+    get:
+      summary: "Everybody, for the demo's map (not in production)"
+      security: []
+      responses:
+        "200": { description: "OK", content: { application/json: { schema: { type: object, required: [drivers, trips] } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/demo/search:
+    get:
+      summary: "The matcher's search, with the cells it read (not in production)"
+      security: []
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+      responses:
+        "200": { description: "OK", content: { application/json: { schema: { type: object, required: [circles, drivers] } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer }
+  schemas:
+    Place:
+      type: object
+      additionalProperties: false
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+    Account:
+      type: object
+      additionalProperties: false
+      required: [id, role, name, token]
+      properties:
+        id: { type: integer }
+        role: { type: string, enum: [rider, driver] }
+        name: { type: string }
+        token: { type: string }
+    DriverState:
+      type: object
+      additionalProperties: false
+      required: [recorded, trip]
+      properties:
+        recorded: { type: boolean, description: "false: a later message was here first, or the places are away for a moment" }
+        trip: { nullable: true, allOf: [{ $ref: "#/components/schemas/Trip" }] }
+    Trip:
+      type: object
+      additionalProperties: false
+      required: [id, status, pickup, dropoff, pickup_meters, created_at]
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [searching, offered, accepted, riding, completed, cancelled, no_driver] }
+        pickup: { $ref: "#/components/schemas/Place" }
+        dropoff: { $ref: "#/components/schemas/Place" }
+        pickup_meters: { type: integer, nullable: true, description: "How far the driver was when asked" }
+        created_at: { type: string, format: date-time }
+        offer_expires_at: { type: string, format: date-time, nullable: true, description: "For the driver" }
+        rider:
+          description: "For the driver, after accepting"
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: { type: string }
+        driver:
+          description: "For the rider, from accepting until the end"
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [name, location]
+          properties:
+            name: { type: string }
+            location:
+              type: object
+              nullable: true
+              additionalProperties: false
+              required: [lat, lng, seconds_ago]
+              properties:
+                lat: { type: number }
+                lng: { type: number }
+                seconds_ago: { type: integer }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    Trip:
+      description: "OK"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Trip" }
+    Error:
+      description: "error.code says what is wrong"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
