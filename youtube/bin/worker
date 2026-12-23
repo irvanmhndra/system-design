@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+# Processes uploaded videos and moves view counts.  bin/worker [--threads 2]
+require_relative "../config/environment"
+threads = ARGV.include?("--threads") ? Integer(ARGV[ARGV.index("--threads") + 1]) : 2
+Worker.run(threads:)
