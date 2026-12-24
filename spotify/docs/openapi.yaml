@@ -1,0 +1,235 @@
+openapi: 3.0.3
+info:
+  title: Spotify (system design study)
+  version: "1"
+  description: |
+    Listening events in, Discover Weekly and royalty statements out.
+    Every error has the same shape: {"error": {"code", "message"}}.
+servers:
+  - url: http://localhost:8160
+security:
+  - listener: []
+paths:
+  /up:
+    get:
+      security: []
+      summary: Health check
+      responses:
+        "200":
+          description: Up
+          content:
+            text/html:
+              schema: { type: string }
+  /v1/plays:
+    post:
+      summary: Report finished plays, in a batch
+      description: |
+        Each play carries the app's own id. A play sent again (a retry, an
+        offline queue sent twice) is a duplicate, not an error. Rejected plays
+        should not be sent again; the others are stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plays]
+              properties:
+                plays:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { $ref: "#/components/schemas/PlayIn" }
+      responses:
+        "200":
+          description: What happened to each play
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [accepted, duplicates, rejected]
+                properties:
+                  accepted: { type: integer, minimum: 0 }
+                  duplicates: { type: integer, minimum: 0 }
+                  rejected:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [index, code]
+                      properties:
+                        index: { type: integer, minimum: 0 }
+                        code:
+                          type: string
+                          enum: [invalid, invalid_id, unknown_track, invalid_time, in_the_future, too_old, invalid_ms_played, invalid_reason]
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/me:
+    get:
+      summary: The listener behind the token
+      responses:
+        "200":
+          description: The listener
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, name, genres, streams_this_month]
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  genres: { type: array, items: { type: string } }
+                  streams_this_month: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/me/discover-weekly:
+    get:
+      summary: This week's Discover Weekly
+      description: |
+        Built once a week. Null week and no tracks before the first build has
+        finished; a listener newer than the build gets popular tracks of the
+        genres they picked.
+      responses:
+        "200":
+          description: The playlist
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [week, tracks]
+                properties:
+                  week: { type: string, format: date, nullable: true }
+                  tracks:
+                    type: array
+                    maxItems: 30
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Track"
+                        - type: object
+                          required: [because]
+                          properties:
+                            because: { type: string, enum: [similar_listeners, popular_in_genre, new_release] }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/tracks/{id}:
+    get:
+      summary: One track
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The track
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Track" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/statements:
+    get:
+      summary: Every monthly statement, newest first (admin)
+      security:
+        - admin: []
+      responses:
+        "200":
+          description: Statements without their lines
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [statements]
+                properties:
+                  statements:
+                    type: array
+                    items: { $ref: "#/components/schemas/StatementSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/statements/{month}:
+    get:
+      summary: One month's statement, per rights holder (admin)
+      security:
+        - admin: []
+      parameters:
+        - { name: month, in: path, required: true, schema: { type: string, example: "2026-11" } }
+      responses:
+        "200":
+          description: The statement
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/StatementSummary"
+                  - type: object
+                    required: [lines]
+                    properties:
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [rights_holder, streams, amount_idr, user_centric_idr]
+                          properties:
+                            rights_holder: { type: string }
+                            streams: { type: integer }
+                            amount_idr: { type: integer, description: "What is paid (pro-rata)" }
+                            user_centric_idr: { type: integer, description: "The same money split per listener, for comparison" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    listener: { type: http, scheme: bearer }
+    admin: { type: http, scheme: bearer }
+  responses:
+    Error:
+      description: The one error shape
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                type: object
+                additionalProperties: false
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+  schemas:
+    PlayIn:
+      type: object
+      required: [id, track_id, started_at, ms_played, reason]
+      properties:
+        id: { type: string, format: uuid, description: "Made by the app; the same id twice is one play" }
+        track_id: { type: integer }
+        started_at: { type: string, format: date-time }
+        ms_played: { type: integer, minimum: 0, description: "30,000 or more makes it a stream" }
+        reason: { type: string, enum: [finished, skipped, stopped] }
+    Track:
+      type: object
+      required: [id, title, artist, genre, duration_ms, released_on]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        artist: { type: string }
+        genre: { type: string }
+        duration_ms: { type: integer }
+        released_on: { type: string, format: date }
+        because: { type: string }
+    StatementSummary:
+      type: object
+      required: [month, subscribers, pool_idr, streams, late_streams, not_counted]
+      properties:
+        month: { type: string, example: "2026-11" }
+        subscribers: { type: integer }
+        pool_idr: { type: integer, description: "70% of what subscribers paid, in rupiah" }
+        streams: { type: integer, description: "Counted streams, late ones included" }
+        late_streams: { type: integer, description: "Counted here, played in an earlier month" }
+        not_counted:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Plays not paid for, by reason: too_short, over_daily_repeats, machine_like_day"
+        lines: { type: array, items: { type: object } }
