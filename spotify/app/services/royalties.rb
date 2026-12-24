@@ -23,6 +23,12 @@ class Royalties
   end
 
   def settle
+    # Settling early would push the rest of the month's plays into the next
+    # statement as if they were late.
+    if @month_end > Time.current
+      raise AppError.new("month_not_over", "#{@month.strftime('%Y-%m')} isn't over yet", :conflict)
+    end
+
     Statement.transaction do
       # One settlement at a time: a second one waits, then finds the first.
       Statement.connection.execute("SELECT pg_advisory_xact_lock(hashtext('royalties.settle'))")

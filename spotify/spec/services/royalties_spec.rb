@@ -82,6 +82,7 @@ RSpec.describe Royalties do
 
     played(song, by: "Budi", at: in_november + 1.day) # offline in November, sent in December
     played(song, at: Time.utc(2026, 12, 3))
+    travel_to Time.utc(2027, 1, 2)
     december = settle(Date.new(2026, 12, 1))
 
     expect(november_statement.reload.streams).to eq(1)
@@ -96,6 +97,7 @@ RSpec.describe Royalties do
     settle
     played(song, at: in_november + 2.hours) # the 11th of that day, arriving late
 
+    travel_to Time.utc(2027, 1, 2)
     december = settle(Date.new(2026, 12, 1))
     expect(december.streams).to eq(0)
     expect(december.not_counted).to eq("over_daily_repeats" => 1)
@@ -119,7 +121,13 @@ RSpec.describe Royalties do
     expect(StatementLine.count).to eq(1)
   end
 
+  it "refuses a month that hasn't ended" do
+    expect { settle(Date.new(2026, 12, 1)) }.to raise_error(AppError) { |e| expect(e.code).to eq("month_not_over") }
+    expect(Statement.count).to eq(0)
+  end
+
   it "refuses a month before the last statement" do
+    travel_to Time.utc(2027, 1, 2)
     settle(Date.new(2026, 12, 1))
 
     expect { settle }.to raise_error(AppError) { |e| expect(e.code).to eq("out_of_order") }
