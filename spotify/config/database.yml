@@ -1,0 +1,21 @@
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  max_connections: <%= ENV.fetch("DB_POOL") { 10 } %>
+  variables:
+    # The weekly batch runs long queries on purpose; a request should not.
+    statement_timeout: <%= ENV.fetch("STATEMENT_TIMEOUT", "60s") %>
+
+development:
+  <<: *default
+  database: <%= ENV.fetch("SPOTIFY_DB", "spotify_development") %>
+
+test:
+  <<: *default
+  database: <%= ENV.fetch("SPOTIFY_TEST_DB", "spotify_test") %>
+
+production:
+  <<: *default
+  database: spotify_production
+  username: spotify
+  password: <%= ENV["SPOTIFY_DATABASE_PASSWORD"] %>
