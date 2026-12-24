@@ -26,6 +26,13 @@ RSpec.describe "GET /v1/search" do
     expect(search("hello")["tracks"].map { |t| t["artist"] }).to eq([ "Adele", "Garage Band" ])
   end
 
+  it "doesn't let popularity beat a closer match" do
+    track("jazz 4.5 song 7", artist_name: "jazz 4.5").update!(popularity: 3)
+    track("jazz 4.5 song 10", artist_name: "jazz 4.5").update!(popularity: 30)
+
+    expect(search("jaz 4.5 sng 7")["tracks"].first["title"]).to eq("jazz 4.5 song 7")
+  end
+
   it "treats % and _ as text" do
     expect(search("100%")["tracks"].map { |t| t["title"] }).to eq([ "100% Pure" ])
     expect(search("__")["tracks"]).to eq([])

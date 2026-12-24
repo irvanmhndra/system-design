@@ -8,7 +8,8 @@
 # it becomes a search cluster (the Autocomplete app covers as-you-type).
 #
 # Among equally good matches the popular one wins: most people typing "hello"
-# want the song everybody plays.
+# want the song everybody plays. Only among equally good ones: an additive
+# bonus let a track played 30 times beat the exact title typed with a typo.
 module Search
   LIMIT = 20
   # Below this the "match" is mostly noise.
@@ -37,8 +38,10 @@ module Search
       FROM tracks t JOIN artists a ON a.id = t.artist_id
       WHERE (:q <% t.title OR :q <% a.name OR t.title ILIKE :prefix)
         AND greatest(word_similarity(:q, t.title), word_similarity(:q, a.name)) >= :threshold
+      -- Popularity multiplies the text score, it doesn't add to it: a closer
+      -- match wins unless the other track is played far more (x10 is +7%).
       ORDER BY greatest(word_similarity(:q, t.title), 0.8 * word_similarity(:q, a.name))
-               + 0.05 * ln(1 + t.popularity) DESC, t.id
+               * (1 + 0.03 * ln(1 + t.popularity)) DESC, t.id
       LIMIT :limit
     SQL
     by_id = Track.includes(:artist).where(id: ids).index_by(&:id)
