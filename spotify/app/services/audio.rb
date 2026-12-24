@@ -44,13 +44,15 @@ module Audio
     end
   end
 
-  # A tone as long as the track, at every quality: stands in for the label's master.
-  def encode_tone!(track, hz: 220 + (track.id % 24) * 20)
+  # A tone at every quality, standing in for the label's master. The seeds
+  # make it shorter than the track to save disk; 35 s still passes the 30 s rule.
+  def encode_tone!(track, seconds: track.duration_ms / 1000.0, hz: 220 + (track.id % 24) * 20)
     QUALITIES.each_value do |kbps|
       out, status = Open3.capture2(
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-        "-i", "sine=frequency=#{hz}:duration=#{track.duration_ms / 1000.0}",
-        "-c:a", "libopus", "-b:a", "#{kbps}k", "-f", "ogg", "pipe:1", binmode: true
+        "-i", "sine=frequency=#{hz}:duration=#{seconds}",
+        # Stereo, as music is: Opus allows at most 256 kbps per channel.
+        "-ac", "2", "-c:a", "libopus", "-b:a", "#{kbps}k", "-f", "ogg", "pipe:1", binmode: true
       )
       raise "ffmpeg failed for track #{track.id}" unless status.success?
 
