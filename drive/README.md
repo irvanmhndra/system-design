@@ -459,7 +459,7 @@ may be late, never the truth.
 
 ## 11. Run
 
-Needs Postgres and Ruby 3.4.13. Redis only for the housekeeping jobs.
+Needs Postgres and Ruby 4.0.6. Redis only for the housekeeping jobs.
 
 ```bash
 bin/setup --skip-server && bin/rails db:seed
