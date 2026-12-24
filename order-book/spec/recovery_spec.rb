@@ -53,6 +53,18 @@ RSpec.describe "Recovery" do
     expect(Exchange::Snapshot.recover(@dir)[0].fingerprint).to eq(Exchange::Snapshot.recover(@dir, use: false)[0].fingerprint)
   end
 
+  it "doesn't believe a snapshot of another history that is just as long" do
+    session { |sequencer| open(sequencer, "Ann") }
+    short = File.size(journal)
+    session { |sequencer| open(sequencer, "Bob") }
+    Exchange::Snapshot.take(@dir)
+    long = File.size(journal)
+    File.truncate(journal, short) # the power failed before the disk had Bob
+    session { |sequencer| open(sequencer, "Eve") }
+    expect(File.size(journal)).to eq(long) # same number, same place, somebody else
+    expect(Exchange::Snapshot.recover(@dir)[0].accounts[2].name).to eq("Eve")
+  end
+
   it "keeps the last two snapshots" do
     session { |sequencer| busy_day(sequencer, 5) }
     4.times do

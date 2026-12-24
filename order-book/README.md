@@ -257,6 +257,10 @@ process makes them from the journal, so the exchange never stands still for it.
 One with a wrong checksum, or one that knows more than the journal, is ignored. They are
 only a shortcut.
 
+"Knows more" needs care. After a power cut the journal can be shorter than the snapshot, and then
+other commands get the same numbers. One of them can even end at the same byte. Comparing number and
+position isn't enough, so a snapshot remembers the last *line* it has seen. A random test found that one.
+
 **A change of the rules is dangerous.** Fix a bug in the engine, and the old journal
 replays differently: trades that happened disappear. `bin/snapshot --verify` finds
 that. A real one gives every rule a version, and "from now on version 2" is a
