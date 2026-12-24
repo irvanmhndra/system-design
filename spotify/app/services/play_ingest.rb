@@ -9,7 +9,7 @@ class PlayIngest
   MAX_BATCH = 500
   # The app has to come online at least this often to keep playing offline;
   # anything older can't be a real offline play.
-  MAX_AGE = 30.days
+  MAX_AGE = OfflineLicense::VALID_FOR
   CLOCK_SKEW = 5.minutes
   REASONS = %w[finished skipped stopped].freeze
   UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
