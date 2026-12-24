@@ -137,6 +137,37 @@ RSpec.describe "Hotel reservations" do
       expect(results.uniq).to eq([ Reservation.sole.id ])
     end
 
+    it "lets many guests book the same long stay at once, without a deadlock" do
+      # A small table is read in the order its rows lie on disk, and every update
+      # moves a row. So two bookings of the same week could take the nights in a
+      # different order, each holding a night the other one wants.
+      popular = hotel.room_types.create!(name: "Twin", capacity: 2, price_per_night: 700_000, total_rooms: 1000)
+      RoomInventory.open!(popular, from: Date.current, to: Date.current + 30)
+      # As autovacuum would: with real statistics, Postgres reads the nights in
+      # the order they lie on disk (a seq or bitmap scan), not by date.
+      RoomInventory.connection.execute("ANALYZE room_inventories")
+      allow(RoomInventory).to receive(:take!).and_wrap_original do |original, *args|
+        original.call(*args).tap { sleep 0.01 } # others queue up behind the nights we hold
+      end
+
+      errors = Array.new(4) do |i|
+        Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            Array.new(40) do |n|
+              Reservations::Create.call(idempotency_key: "week-#{i}-#{n}", room_type_id: popular.id, check_in:,
+                                        check_out: check_in + 7, rooms: 1, guest_name: "Guest", guest_email: "g@example.com")
+              nil
+            rescue ActiveRecord::Deadlocked => e
+              e.class.name
+            end.compact
+          end
+        end
+      end.flat_map(&:value)
+
+      expect(errors).to be_empty
+      expect(popular.inventories.where(date: check_in...check_in + 7).distinct.pluck(:reserved)).to eq([ 160 ])
+    end
+
     it "can expire holds while somebody books the same nights, without a deadlock" do
       RoomInventory.open!(deluxe, from: Date.current, to: Date.current + 60)
       book = lambda do |key, from, to|

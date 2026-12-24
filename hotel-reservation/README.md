@@ -221,7 +221,7 @@ job leaves it alone, expired means the payment gets `409` and has to be refunded
 
 **`SKIP LOCKED`** lets several workers take expired bookings without waiting for each other or doing one twice.
 
-### 6.5 Three bugs worth knowing
+### 6.5 Four bugs worth knowing
 
 **The undo that undid too much.** `confirm!` on a booking past its time first expired it, then raised an error, inside the same transaction. The error rolled back the expiry, and the rooms stayed held.
 The error is now raised after the commit.
@@ -245,6 +245,13 @@ Now each booking expires in its own transaction, so the job never holds one stay
 
 **"Sold out", to the guest who got the room.** Two halves of a double click arrive together and neither finds the key. The first takes the last room; the second waits, finds no room, and
 answered `409 sold_out`. The guest then looked for another hotel while holding a booking here. Before saying "sold out", the code now looks once more whether its own key has won.
+
+**Two guests, the same week, a deadlock.** The conditional `UPDATE` locks the nights in the order it reads them. With real statistics
+(after autovacuum's `ANALYZE`), Postgres reads a small range by a seq or bitmap scan: in the order the rows lie on disk, and every update moves
+a row. Two bookings of the same week could then each hold a night the other wanted, and one guest got an error. The specs never saw it,
+because a test database without statistics uses the index, which is in date order. Now `take!` and `give_back!` first lock the nights with
+`ORDER BY date FOR UPDATE`, so every transaction takes them in the same order. The spec books a 7-night stay 160 times from 4 threads; before
+the fix it failed with `ActiveRecord::Deadlocked` every time.
 
 One thing that is not a bug: until the job has run, an expired booking still counts as reserved, so for up to a minute a room can look taken that isn't.
 

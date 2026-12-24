@@ -20,6 +20,7 @@ class RoomInventory < ApplicationRecord
   # requests both read "1 left" and both book it.
   def self.take!(room_type_id, check_in, check_out, rooms)
     nights = (check_out - check_in).to_i
+    lock_nights(room_type_id, check_in, check_out)
     updated = where(room_type_id:, date: check_in...check_out)
       .where("reserved + :rooms <= total", rooms:)
       .update_all([ "reserved = reserved + ?", rooms ])
@@ -29,6 +30,17 @@ class RoomInventory < ApplicationRecord
   end
 
   def self.give_back!(room_type_id, check_in, check_out, rooms)
+    lock_nights(room_type_id, check_in, check_out)
     where(room_type_id:, date: check_in...check_out).update_all([ "reserved = reserved - ?", rooms ])
   end
+
+  # An UPDATE locks rows in the order it happens to read them. With real
+  # statistics that is often the order they lie on disk (a seq or bitmap scan),
+  # and every update moves a row. Two bookings of the same week could then each
+  # hold a night the other one wants: a deadlock. Locking by date first gives
+  # every transaction the same order.
+  def self.lock_nights(room_type_id, check_in, check_out)
+    where(room_type_id:, date: check_in...check_out).order(:date).lock.pluck(:date)
+  end
+  private_class_method :lock_nights
 end
