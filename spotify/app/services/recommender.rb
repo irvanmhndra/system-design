@@ -48,6 +48,7 @@ class Recommender
     run = RecommendationRun.create_or_find_by!(week: @week)
     return run if run.status == "done"
 
+    popularity!
     neighbors!
     batches = 0
     while (max_batches.nil? || batches < max_batches) && playlists!(batch)
@@ -116,13 +117,28 @@ class Recommender
 
   def execute(sql) = RecommendationRun.connection.exec_query(RecommendationRun.sanitize_sql([ sql, binds ]))
 
+  # Streams of each track in the week before, which search ranks by. One
+  # statement, and a track nobody played any more goes back to 0.
+  def popularity!
+    Track.connection.update(Track.sanitize_sql([ <<~SQL, binds ]))
+      UPDATE tracks t SET popularity = coalesce(s.n, 0)
+      FROM tracks t2
+      LEFT JOIN (
+        SELECT track_id, count(*) AS n FROM plays
+        WHERE started_at >= (:until)::timestamp - interval '7 days' AND started_at < :until AND ms_played >= #{Play::STREAM_MS}
+        GROUP BY 1
+      ) s ON s.track_id = t2.id
+      WHERE t.id = t2.id AND t.popularity IS DISTINCT FROM coalesce(s.n, 0)
+    SQL
+  end
+
   # Step 1, once per week.
   def neighbors!
     RecommendationRun.transaction do
       run = RecommendationRun.lock.find(@week)
       return if run.neighbors.positive?
 
-      inserted = RecommendationRun.connection.exec_update(RecommendationRun.sanitize_sql([ <<~SQL, binds ]))
+      inserted = RecommendationRun.connection.update(RecommendationRun.sanitize_sql([ <<~SQL, binds ]))
         WITH #{taste_sql},
         counts AS (SELECT track_id, count(*) AS n FROM liked GROUP BY 1),
         pairs AS (
