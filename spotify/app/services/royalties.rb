@@ -109,7 +109,7 @@ class Royalties
       FROM decided d
       WHERE p.id = d.id
     SQL
-    Play.connection.exec_update(Play.sanitize_sql([ sql, {
+    Play.connection.update(Play.sanitize_sql([ sql, {
       month_end: @month_end, stream_ms: Play::STREAM_MS, machine_day: MACHINE_DAY,
       daily_repeats: DAILY_REPEATS, statement_id: statement.id
     } ]))
