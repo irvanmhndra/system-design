@@ -10,9 +10,10 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_000002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+  enable_extension "pg_trgm"
 
   create_table "artists", force: :cascade do |t|
     t.bigint "rights_holder_id", null: false
@@ -20,7 +21,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
     t.text "genre", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_artists_on_name", opclass: :gin_trgm_ops, using: :gin
     t.index ["rights_holder_id"], name: "index_artists_on_rights_holder_id"
+  end
+
+  create_table "audio_files", primary_key: ["track_id", "kbps"], force: :cascade do |t|
+    t.bigint "track_id", null: false
+    t.integer "kbps", null: false
+    t.bigint "bytes", null: false
+    t.string "key", null: false
+    t.index ["key"], name: "index_audio_files_on_key", unique: true
+    t.check_constraint "kbps = ANY (ARRAY[96, 160, 320])", name: "audio_files_kbps"
   end
 
   create_table "discover_weekly", primary_key: ["week", "user_id", "position"], force: :cascade do |t|
@@ -30,6 +41,50 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
     t.bigint "track_id", null: false
     t.text "because", null: false
     t.index ["track_id"], name: "index_discover_weekly_on_track_id"
+  end
+
+  create_table "offline_licenses", primary_key: ["user_id", "device_id", "track_id"], force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "device_id", null: false
+    t.bigint "track_id", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["track_id"], name: "index_offline_licenses_on_track_id"
+    t.index ["user_id", "device_id", "expires_at"], name: "index_offline_licenses_on_user_id_and_device_id_and_expires_at"
+  end
+
+  create_table "playlist_collaborators", primary_key: ["playlist_id", "user_id"], force: :cascade do |t|
+    t.bigint "playlist_id", null: false
+    t.bigint "user_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_playlist_collaborators_on_user_id"
+  end
+
+  create_table "playlist_items", force: :cascade do |t|
+    t.bigint "playlist_id", null: false
+    t.bigint "track_id", null: false
+    t.string "rank", null: false, collation: "C"
+    t.bigint "added_by_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["added_by_id"], name: "index_playlist_items_on_added_by_id"
+    t.index ["playlist_id", "rank", "id"], name: "index_playlist_items_on_playlist_id_and_rank_and_id"
+    t.index ["track_id"], name: "index_playlist_items_on_track_id"
+  end
+
+  create_table "playlists", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "name", null: false
+    t.boolean "collaborative", default: false, null: false
+    t.boolean "public", default: false, null: false
+    t.bigint "version", default: 1, null: false
+    t.integer "items_count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_playlists_on_user_id"
+    t.check_constraint "char_length(name::text) >= 1 AND char_length(name::text) <= 100", name: "playlists_name_length"
   end
 
   create_table "plays", force: :cascade do |t|
@@ -105,8 +160,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
     t.date "released_on", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "popularity", default: 0, null: false
     t.index ["artist_id"], name: "index_tracks_on_artist_id"
     t.index ["released_on"], name: "index_tracks_on_released_on"
+    t.index ["title"], name: "index_tracks_on_title", opclass: :gin_trgm_ops, using: :gin
     t.check_constraint "duration_ms > 0", name: "tracks_duration_positive"
   end
 
@@ -120,9 +177,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000001) do
   end
 
   add_foreign_key "artists", "rights_holders"
+  add_foreign_key "audio_files", "tracks"
   add_foreign_key "discover_weekly", "recommendation_runs", column: "week", primary_key: "week", on_delete: :cascade
   add_foreign_key "discover_weekly", "tracks"
   add_foreign_key "discover_weekly", "users"
+  add_foreign_key "offline_licenses", "tracks"
+  add_foreign_key "offline_licenses", "users"
+  add_foreign_key "playlist_collaborators", "playlists", on_delete: :cascade
+  add_foreign_key "playlist_collaborators", "users"
+  add_foreign_key "playlist_items", "playlists", on_delete: :cascade
+  add_foreign_key "playlist_items", "tracks"
+  add_foreign_key "playlist_items", "users", column: "added_by_id"
+  add_foreign_key "playlists", "users"
   add_foreign_key "plays", "statements"
   add_foreign_key "plays", "tracks"
   add_foreign_key "plays", "users"

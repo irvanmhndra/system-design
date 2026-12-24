@@ -6,3 +6,13 @@ RSpec.configure do |config|
     SQL
   end
 end
+
+RSpec.configure do |config|
+  config.before(:suite) { ENV["AUDIO_DIR"] = Rails.root.join("tmp/audio-test").to_s }
+  config.after do
+    FileUtils.rm_rf(ENV.fetch("AUDIO_DIR"))
+    ActiveRecord::Base.connection.execute(
+      "TRUNCATE audio_files, offline_licenses, playlist_items, playlist_collaborators, playlists RESTART IDENTITY CASCADE"
+    )
+  end
+end

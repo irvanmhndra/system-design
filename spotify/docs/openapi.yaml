@@ -126,6 +126,334 @@ paths:
               schema: { $ref: "#/components/schemas/Track" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /audio/{track_id}/{file}:
+    get:
+      summary: An audio file, from a signed link (as a CDN edge serves it)
+      security: []
+      parameters:
+        - { name: track_id, in: path, required: true, schema: { type: string } }
+        - { name: file, in: path, required: true, schema: { type: string } }
+        - { name: exp, in: query, required: true, schema: { type: string } }
+        - { name: sig, in: query, required: true, schema: { type: string } }
+        - { name: Range, in: header, required: false, schema: { type: string, example: "bytes=0-65535" } }
+      responses:
+        "200":
+          description: The whole file
+          content:
+            audio/ogg:
+              schema: { type: string, format: binary }
+        "206":
+          description: The part asked for, with Content-Range
+          content:
+            audio/ogg:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "416":
+          description: The range is outside the file (Content-Range says its size)
+  /v1/tracks/{id}/stream:
+    get:
+      summary: A link to the file to play
+      description: |
+        Valid for an hour, so the app can fetch the next track's link while
+        this one plays, and resume after a pause.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: quality, in: query, required: false, schema: { type: string, enum: [low, normal, high], default: normal } }
+      responses:
+        "200":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AudioLink" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/search:
+    get:
+      summary: Tracks and artists by what was typed, typos included
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 100 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 20, default: 20 } }
+      responses:
+        "200":
+          description: Best matches first; the popular one among equal matches
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tracks, artists]
+                properties:
+                  tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+                  artists:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, genre]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        genre: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/devices/{device_id}/downloads:
+    post:
+      summary: Download tracks to play offline on this device
+      description: |
+        Each download is a licence for 30 days and a link to the file (valid
+        6 hours). At most 5 devices per listener and 10,000 tracks per device.
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [track_ids]
+              properties:
+                track_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer } }
+                quality: { type: string, enum: [low, normal, high], default: normal }
+      responses:
+        "200":
+          description: One link and licence per track
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [downloads]
+                properties:
+                  downloads:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/AudioLink"
+                        - type: object
+                          required: [track_id, license_expires_at]
+                          properties:
+                            track_id: { type: integer }
+                            license_expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/devices/{device_id}/check-in:
+    post:
+      summary: The device is online, renew its downloads
+      description: |
+        Every licence still valid plays for 30 more days. Ones that expired
+        while the device was offline are listed in removed: delete their files.
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "200":
+          description: What was renewed and removed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [renewed, removed, expires_at]
+                properties:
+                  renewed: { type: integer }
+                  removed: { type: array, items: { type: integer } }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/devices/{device_id}/downloads/{track_id}:
+    delete:
+      summary: Remove one download
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+        - { name: track_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed (or was not there) }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/devices/{device_id}:
+    delete:
+      summary: Remove every download of a device, freeing its place among the five
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/playlists:
+    get:
+      summary: The listener's playlists and the ones they collaborate on
+      responses:
+        "200":
+          description: Most recently changed first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [playlists]
+                properties:
+                  playlists: { type: array, items: { $ref: "#/components/schemas/Playlist" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make a playlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlaylistIn" }
+      responses:
+        "201":
+          description: Made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playlist" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/playlists/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A playlist and a page of its tracks
+      description: 404 for a private playlist of somebody else, as for one that doesn't exist.
+      parameters:
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
+      responses:
+        "200":
+          description: The playlist
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Playlist"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/PlaylistItem" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Rename it, or change who may see or edit it (owner)
+      description: Turning collaborative off removes the collaborators.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlaylistIn" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playlist" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete it (owner)
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/playlists/{id}/items:
+    post:
+      summary: Add a track, at the end or next to an item
+      description: Items are named by id, so edits made at the same time by others don't move the place.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [track_id]
+              properties:
+                track_id: { type: integer }
+                before: { type: integer, description: "Put it right before this item" }
+                after: { type: integer, description: "Put it right after this item" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistItemChanged" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/playlists/{id}/items/{item_id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: item_id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Move an item next to another one, or to the end
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                before: { type: integer }
+                after: { type: integer }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistItemChanged" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove an item
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/playlists/{id}/collaborators:
+    post:
+      summary: Let another listener edit a collaborative playlist (owner)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id: { type: integer }
+      responses:
+        "204": { description: Added (or was already) }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/playlists/{id}/collaborators/{user_id}:
+    delete:
+      summary: Remove a collaborator (owner), or leave (the collaborator)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/statements:
     get:
       summary: Every monthly statement, newest first (admin)
@@ -181,6 +509,12 @@ components:
   securitySchemes:
     listener: { type: http, scheme: bearer }
     admin: { type: http, scheme: bearer }
+  parameters:
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
   responses:
     Error:
       description: The one error shape
@@ -199,6 +533,48 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    AudioLink:
+      type: object
+      required: [url, kbps, bytes, expires_at]
+      properties:
+        url: { type: string }
+        kbps: { type: integer, enum: [96, 160, 320] }
+        bytes: { type: integer }
+        expires_at: { type: string, format: date-time }
+    PlaylistIn:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        collaborative: { type: boolean }
+        public: { type: boolean, description: "Not together with collaborative" }
+    Playlist:
+      type: object
+      required: [id, name, owner, collaborative, public, version, items_count, updated_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        owner: { type: string }
+        collaborative: { type: boolean }
+        public: { type: boolean }
+        version: { type: integer, description: "Goes up with every change" }
+        items_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+        items: { type: array, items: { type: object } }
+    PlaylistItem:
+      type: object
+      required: [id, track, added_by, added_at]
+      properties:
+        id: { type: integer }
+        track: { $ref: "#/components/schemas/Track" }
+        added_by: { type: string }
+        added_at: { type: string, format: date-time }
+    PlaylistItemChanged:
+      allOf:
+        - $ref: "#/components/schemas/PlaylistItem"
+        - type: object
+          required: [version]
+          properties:
+            version: { type: integer }
     PlayIn:
       type: object
       required: [id, track_id, started_at, ms_played, reason]
