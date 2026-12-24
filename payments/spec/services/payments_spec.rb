@@ -201,6 +201,9 @@ RSpec.describe "Payments" do
       payments = Array.new(6) { pay(shop, 1000) }
       Payment.update_all(available_at: 1.second.ago)
       race(8) { |i| i < 4 ? (nil while Release.work_one) : refund(Payment.find(payments[i - 4].id), 500) }
+      # A payment a refund held locked was skipped (SKIP LOCKED); the job's
+      # next run releases it, as it would in production.
+      nil while Release.work_one
       expect(balance(shop)).to eq([ 0, 7 * 970 - 4 * 500 ])
     end
   end
