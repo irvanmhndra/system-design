@@ -314,8 +314,7 @@ like, summed, minus what they already played.
 streamed more often than they skipped it, at most their 50 most streamed
 tracks (so a listener with 3,000 tracks doesn't count 60 times as much as
 somebody with 50). A track they **skipped** more than they streamed is a vote
-against: its neighbours count against the score, at half weight. Spotify gets more from skips than
-from plays, and so does this: in a spec, two listeners with the same taste get
+against: its neighbours count against the score, at half weight. It matters: in a spec, two listeners with the same taste get
 different lists only because one of them skipped a track.
 
 Then the list is shaped:
@@ -454,7 +453,7 @@ So every edit names **items by id**: "put item 41 after item 17", "remove item
 the Jira app's board (Jira calls it LexoRank): the new item gets a string
 that sorts between its two neighbours, so adding or moving writes one row.
 Strings can always get longer, so there is always room; after the same gap is
-split ~120 times the ranks reach 32 characters and the playlist is spaced out
+split ~140 times the ranks reach 32 characters and the playlist is spaced out
 again in one `UPDATE` (a spec makes that happen after ~10).
 
 Edits of one playlist take turns on the playlist's row. That sounds slow and
