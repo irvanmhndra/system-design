@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spotify — system design study</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>Spotify <small>system design study</small></h1>
+    <label>Listener token <input id="token" value="listener-2" spellcheck="false"></label>
+  </header>
+  <main>
+    <section id="me"></section>
+
+    <section>
+      <h2>Search</h2>
+      <input id="q" type="search" placeholder="A title or artist, typos are fine" autocomplete="off">
+      <ol id="results" class="tracks"></ol>
+    </section>
+
+    <section>
+      <h2>Discover Weekly <small id="week"></small></h2>
+      <ol id="weekly" class="tracks"></ol>
+    </section>
+  </main>
+
+  <footer id="player">
+    <div id="now">Nothing playing</div>
+    <audio id="audio" controls preload="none"></audio>
+    <button id="skip" type="button" disabled>Skip</button>
+    <div id="log" aria-live="polite"></div>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
