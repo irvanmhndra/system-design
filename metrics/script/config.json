@@ -1,0 +1,7 @@
+{
+  "directory": "tmp/data",
+  "port": 8370,
+  "every": 15,
+  "targets": [{ "job": "metrics", "host": "127.0.0.1", "port": 8370 }],
+  "rules": [{ "name": "Down", "query": { "metric": "up" }, "below": 1, "for": 60 }]
+}

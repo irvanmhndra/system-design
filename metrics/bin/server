@@ -1,0 +1,45 @@
+#!/usr/bin/env ruby
+# bin/server config.json, see script/config.json
+require "bundler/setup"
+require "puma"
+require "puma/server"
+require_relative "../lib/metrics"
+
+config = JSON.parse(File.read(ARGV.fetch(0)), symbolize_names: true)
+directory = config.fetch(:directory)
+store = Metrics::Store.new(directory, block: config.fetch(:block, 7200) * 1000, keep: config.fetch(:keep, 15 * 86_400) * 1000)
+targets = config.fetch(:targets).map { |it| Metrics::Scraper::Target.new(**it) }
+rules = config.fetch(:rules, []).map { |rule| Metrics::Alerts::Rule.new(**rule, query: Metrics::Query.parse(JSON.parse(JSON.generate(rule[:query])))) }
+notify = lambda do |message|
+  next puts(JSON.generate(message)) unless config[:webhook]
+
+  answer = Net::HTTP.post(URI(config[:webhook]), JSON.generate(message), "content-type" => "application/json")
+  raise "answered #{answer.code}" unless answer.code == "200"
+end
+scraper = Metrics::Scraper.new(store, targets, timeout: config.fetch(:timeout, 2))
+alerts = Metrics::Alerts.new(store, rules, path: File.join(directory, "alerts.json"), notify:)
+clock = -> { Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond) }
+every = config.fetch(:every, 15) * 1000
+
+Thread.new do
+  loop do
+    # Always at the same distance, also when a round took long.
+    now = clock.call
+    sleep((every - now % every) / 1000.0)
+    now = clock.call / every * every
+    scraper.scrape(now)
+    alerts.evaluate(now)
+    store.tidy(now)
+  rescue StandardError => error
+    warn "round failed: #{error.message}"
+  end
+end
+
+server = Puma::Server.new(Metrics::Api.new(store, alerts))
+server.add_tcp_listener("127.0.0.1", config.fetch(:port, 8370))
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << signal } }
+server.run
+stop.pop
+server.stop(true)
+store.close
