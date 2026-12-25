@@ -78,7 +78,7 @@ After a restart nobody remembers the last time. The lease does: `after` is a tim
 
 ### Two servers with the same number
 
-The simple way is a number in each server's config. Then somebody copies a config file, or a container starts before the old one has stopped. `script/demo.rb` does it: **186 duplicates among 400 ids**. Nothing complains until a primary key does, or until it doesn't.
+The simple way is a number in each server's config. Then somebody copies a config file, or a container starts before the old one has stopped. `script/demo.rb` does it: **nearly half of 400 ids are duplicates**. Nothing complains until a primary key does, or until it doesn't.
 
 So numbers are borrowed. The usual lease says "you may work for 10 seconds". That isn't enough: a server that is frozen right after checking its lease (garbage collection, a paused machine) wakes up later and goes on, and doesn't know. Raft and lock services solve that with a fencing token that the storage checks. Here there is no storage that could check.
 
@@ -91,9 +91,11 @@ The windows of two holders don't overlap, so neither do their ids. It doesn't ma
 
 Whose clock is right doesn't matter for uniqueness, only for work: a server whose clock is more than the lease ahead or behind can't make ids at all, which is what you want to hear about.
 
-### A bug we made
+### Three bugs we made
 
-When the connection to Postgres broke, the background thread printed an error, and then the same error every 3 seconds. A broken connection stays broken; nobody opened a new one. After a restart of Postgres that took one second, every server worked perfectly until its lease ran out, and then never again. Now a dead connection is reset before the next question. "Goes on without the database" is easy to test; "finds back" is what we had forgotten.
+**A refusal that left something behind.** The generator changed its counter first and checked the clock and the lease after it. When the check refused, the counter had moved but the time hadn't: the next id in the same millisecond began at 1 again, a duplicate. And with a full sequence and a broken clock, the counter stood at 4096, one more than fits, and spilled into the worker's bits. 31 specs were green, and the demo with millions of ids as well. Both came up while writing the same thing in another language. Now the state changes in the last line, when nothing can refuse any more.
+
+**A connection that stays broken.** When the connection to Postgres broke, the background thread printed an error, and then the same error every 3 seconds. A broken connection stays broken; nobody opened a new one. After a restart of Postgres that took one second, every server worked perfectly until its lease ran out, and then never again. Now a dead connection is reset before the next question. "Goes on without the database" is easy to test; "finds back" is what we had forgotten.
 
 ### Other ways
 
@@ -175,7 +177,7 @@ Read `layout.rb`, `snowflake.rb`, `registry.rb`, `worker.rb`; then `blocks.rb` a
 The demo: 3 servers, 12 clients, one server killed, one frozen until its number belonged to somebody else, then woken up.
 
 ```text
-6751000 ids, 358 answers 503, 697 requests failed
+12833100 ids, 370 answers 503, 498 requests failed
 ok  no id was given out twice
-with a copied config file: 186 duplicates among 400 ids
+with a copied config file: 194 duplicates among 400 ids
 ```

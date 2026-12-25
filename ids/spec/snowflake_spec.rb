@@ -56,6 +56,26 @@ RSpec.describe Ids::Snowflake do
     expect { snowflake.next_id }.to raise_error(Ids::OutsideLease)
   end
 
+  it "isn't changed by a refusal: outside the lease" do
+    now = clock.now
+    snowflake = described_class.new(1, window: [ 0, now ], clock:)
+    ids = snowflake.next_ids(5)
+    clock.now = now + 1
+    expect { snowflake.next_id }.to raise_error(Ids::OutsideLease)
+    clock.now = now
+    expect(ids).not_to include(snowflake.next_id)
+  end
+
+  it "isn't changed by a refusal: a broken clock when the sequence is used up" do
+    readings = Array.new(4097, clock.now) + [ clock.now - 50 ] + Array.new(2, clock.now) + [ clock.now + 1 ]
+    snowflake = described_class.new(1, window: wide, clock: -> { readings.shift }, pause: ->(_) { })
+    ids = snowflake.next_ids(4096)
+    expect { snowflake.next_id }.to raise_error(Ids::ClockBehind)
+    id = snowflake.next_id
+    expect(Ids::Layout.unpack(id)[:worker]).to eq(1)
+    expect(ids).not_to include(id)
+  end
+
   it "is safe for many threads" do
     snowflake = described_class.new(1, window: wide)
     ids = Array.new(8) { Thread.new { Array.new(5000) { snowflake.next_id } } }.flat_map(&:value)

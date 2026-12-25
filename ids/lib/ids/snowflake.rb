@@ -20,16 +20,15 @@ module Ids
 
     private
 
+    # @last and @sequence change at the very end. Anything before may refuse, and a
+    # refusal that leaves half a change behind makes a duplicate later.
     def take
       time = now
-      if time == @last
-        @sequence += 1
-        time = following if @sequence == Layout::SEQUENCES
-      end
-      @sequence = 0 if time > @last
+      sequence = time == @last ? @sequence + 1 : 0
+      time, sequence = following, 0 if sequence == Layout::SEQUENCES
       check(time)
-      @last = time
-      Layout.pack(time, @worker, @sequence)
+      @last, @sequence = time, sequence
+      Layout.pack(time, @worker, sequence)
     end
 
     # Clocks go back: NTP corrects them, machines get moved. A bit is ridden out by
@@ -49,7 +48,7 @@ module Ids
         time = now
         return time if time > @last
 
-        @pause.call(@last - @clock.call + 1)
+        @pause.call(1)
       end
     end
 
