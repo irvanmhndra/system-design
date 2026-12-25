@@ -158,3 +158,30 @@ jobs:
       - run: bin/rubocop -f github
       - run: bundle exec rspec
       - run: bundle exec ruby script/demo.rb
+
+  ids:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ids
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ids_test
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready" --health-interval=3s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/ids_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          working-directory: ids
+      - run: bin/bundler-audit check --update
+      - run: bin/rubocop -f github
+      - run: bundle exec rspec
+      - run: bundle exec ruby script/demo.rb

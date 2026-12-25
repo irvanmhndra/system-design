@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+# One id server. DATABASE_URL and PORT say where.
+require "bundler/setup"
+require "puma"
+require "puma/server"
+require_relative "../lib/ids"
+
+ttl = Integer(ENV.fetch("TTL", Ids::Registry::TTL))
+registry = Ids::Registry.new(ENV.fetch("DATABASE_URL", "postgres:///ids_dev"), workers: Integer(ENV.fetch("WORKERS", Ids::Layout::WORKERS)), ttl:)
+worker = Ids::Worker.new(registry, every: ttl / 3000.0)
+worker.keep_alive
+server = Puma::Server.new(Ids::Api.new(worker))
+server.add_tcp_listener("127.0.0.1", Integer(ENV.fetch("PORT", 8330)))
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << signal } }
+puts "worker #{worker.number.inspect} on :#{ENV.fetch("PORT", 8330)}"
+$stdout.flush
+server.run
+stop.pop
+server.stop(true)
+worker.stop
