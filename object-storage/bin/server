@@ -1,0 +1,32 @@
+#!/usr/bin/env ruby
+# The gateway. NODES=n1:8351,n2:8352,…  DATABASE_URL  PORT
+require "bundler/setup"
+require "puma"
+require "puma/server"
+require_relative "../lib/storage"
+
+url = ENV.fetch("DATABASE_URL", "postgres:///storage_dev")
+nodes = ENV.fetch("NODES") { (1..8).map { "n#{it}:#{8350 + it}" }.join(",") }.split(",").to_h do |it|
+  name, port = it.split(":")
+  [ name, Storage::NodeClient.new(name, Integer(port)) ]
+end
+Storage::Catalog.prepare(url)
+catalog, shards = Storage::Catalog.new(url), Storage::Shards.new(nodes)
+keeper = Storage::Keeper.new(catalog, shards)
+Thread.new do
+  loop do
+    sleep Float(ENV.fetch("KEEPER", 3600))
+    keeper.take_out_trash
+    keeper.repair
+  rescue StandardError => error
+    warn "keeper: #{error.message}"
+  end
+end
+server = Puma::Server.new(Storage::Api.new(Storage::Gateway.new(catalog, shards)))
+server.add_tcp_listener("127.0.0.1", Integer(ENV.fetch("PORT", 8350)))
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << signal } }
+puts "object storage on :#{ENV.fetch("PORT", 8350)}"
+server.run
+stop.pop
+server.stop(true)

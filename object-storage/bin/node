@@ -1,0 +1,15 @@
+#!/usr/bin/env ruby
+# One storage node: bin/node n1 8351 data/n1
+require "bundler/setup"
+require "puma"
+require "puma/server"
+require_relative "../lib/storage"
+
+name, port, directory = ARGV
+server = Puma::Server.new(Storage::NodeServer.new(Storage::Node.new(name, directory, volume_size: Integer(ENV.fetch("VOLUME", 64 * 1024 * 1024)))))
+server.add_tcp_listener("127.0.0.1", Integer(port))
+stop = Queue.new
+%w[INT TERM].each { |signal| trap(signal) { stop << signal } }
+server.run
+stop.pop
+server.stop(true)

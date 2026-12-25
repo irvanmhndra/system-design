@@ -27,7 +27,7 @@ In a hurry: "In one minute" at the top, then 3, 7 and 9.
 1. **Basics**: url-shortener (cache, index), ids (a number without asking anybody), rate-limiter (counting together), hotel-reservation (never sell twice), twitter (work when writing or when reading?).
 2. **Queues and failures**: notifications, logging-service, payments, ad-clicks. What to do when nobody knows whether it worked.
 3. **Many people, one thing**: leaderboard, ticketmaster, docs-collab, jira, discord, order-book.
-4. **Places and files**: nearby, drive, web-crawler, autocomplete, youtube, netflix.
+4. **Places and files**: nearby, drive, object-storage, web-crawler, autocomplete, youtube, netflix.
 5. **What databases are made of**: kv-store, mini-kafka, raft, transactions. Then rides, which uses a bit of everything.
 
 The same idea in several apps:
@@ -40,7 +40,7 @@ The same idea in several apps:
 | Outbox: write it down with the change, send it later | jira, payments, discord |
 | Go on without Redis, or fill it again | url-shortener, rate-limiter, nearby, leaderboard |
 | A log is the truth, the rest can be rebuilt | order-book, mini-kafka, raft, transactions, rides |
-| Copies: a leader or none | raft and mini-kafka, against kv-store |
+| Copies: a leader or none, or no copies at all | raft and mini-kafka, against kv-store, against object-storage |
 
 ## The apps
 
@@ -54,6 +54,7 @@ The same idea in several apps:
 | [`logging-service/`](logging-service/README.md) | "Design a logging service for microservices" *(asked at Employment Hero)* | 202 + buffer, Redis Streams consumer groups (at-least-once), batch inserts, daily partitions + DROP retention, backpressure, full-text + trace search | 8097 |
 | [`jira/`](jira/README.md) | "Design Jira / an issue tracker" | per-project issue keys, rank strings (one drag writes one row), workflow as data, optimistic concurrency, a JQL parser compiled to safe SQL, keyset search, Postgres outbox relayed to Sidekiq, tenant isolation | 8098 |
 | [`drive/`](drive/README.md) | "Design Google Drive / Dropbox" | chunked resumable uploads through presigned URLs, content-addressed dedup without leaking who has what, conflicted copies, a gap-free change journal for sync, inherited sharing, safe garbage collection | 8105 |
+| [`object-storage/`](object-storage/README.md) | "Design S3" | Reed-Solomon 4 + 2 from scratch, storage nodes that append to large files with tombstones and compaction, a catalog that knows every piece before it is written, uploads in parts, a keeper that finds flipped bits and makes lost pieces again; plain Ruby, a demo that kills nodes and breaks a disk | 8350 |
 | [`notifications/`](notifications/README.md) | "Design a notification system" | Postgres as the queue (leases, fencing tokens), retries with jitter, circuit breaker and provider failover, timeouts vs refusals, separate threads for urgent messages, quiet hours and caps, resumable campaigns | 8106 |
 | [`ticketmaster/`](ticketmaster/README.md) | "Design a ticket sale" | waiting room with a lottery, all-or-nothing seat holds with `SKIP LOCKED`, holds that expire without a job, payments with a lost answer (settle and void), cache stampede on the seat map | 8107 |
 | [`web-crawler/`](web-crawler/README.md) | "Design a web crawler" | a frontier in Postgres organized by host, politeness as a lease, robots.txt, URL normalization, near-copies with simhash, traps, SSRF protection, adaptive revisits | 8108 |
@@ -89,7 +90,7 @@ cd twitter && bin/setup --skip-server && bin/rails server         # :8095
 bundle exec rspec                                                 # in either app
 ```
 
-Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks, youtube, autocomplete, rate-limiter and nearby `1` (keys have a prefix, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, ids, web-crawler, docs-collab and payments need only Postgres; leaderboard needs Postgres and a Redis of its own on `8349`; kv-store, order-book, mini-kafka, raft, transactions, rides and netflix need neither (netflix needs ffmpeg for its picture). Several apps share test database `13`, so don't run their specs at the same time.
+Redis databases: url-shortener `3` (tests `12`), twitter `4` (tests `11`), logging-service `6` (tests `9`), jira `7` (tests `8`), drive `10` (housekeeping jobs only), notifications `5` (tests `13`), ticketmaster `14` (tests `13`). ad-clicks, youtube, autocomplete, rate-limiter and nearby `1` (keys have a prefix, so their tests use the same one). youtube also needs ffmpeg. hotel-reservation, ids, object-storage, web-crawler, docs-collab and payments need only Postgres; leaderboard needs Postgres and a Redis of its own on `8349`; kv-store, order-book, mini-kafka, raft, transactions, rides and netflix need neither (netflix needs ffmpeg for its picture). Several apps share test database `13`, so don't run their specs at the same time.
 
 ## Asked at Employment Hero (Glassdoor/Dataford reports)
 
