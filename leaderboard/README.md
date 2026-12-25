@@ -112,7 +112,7 @@ Between "saved in Postgres" and "written to Redis", a server can die. An outbox 
 
 ### An empty Redis
 
-An empty board and a lost board look the same: no players. The first version showed an empty top 10 after a crash. Now `lb:generation` must be there, or the answer is 503.
+An empty board and a lost board look the same: no players. Showing an empty top 10 after a crash would be an answer, and a wrong one. So `lb:generation` must be there, or the API says 503.
 
 Filling takes 22 s for a million players, and results come in all the time. The order makes it safe:
 
