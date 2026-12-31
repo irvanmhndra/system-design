@@ -21,14 +21,20 @@ begin
   sleep 0.3 until edges.().then { |all| all.size == 6 && all.all? { |edge| edge["titles"].size == 16 } } || Flix.now - started > 60
   puts format("  filled in %.0f s", Flix.now - started)
 
+  # An edge that is sending nothing can die without anybody having to move, so strike while
+  # it is busy.
+  busy = lambda do |name|
+    limit = Flix.now + 6
+    sleep 0.02 until Flix::Http.get("#{cluster.url(name)}/status", timeout: 0.5)&.fetch("active")&.positive? || Flix.now > limit
+  end
   viewers = Flix::Viewers.new(cluster.url("control"), per_region: 12, seed: 4, longest: 10)
   started = Flix.now
   mark = nil
   held = nil
   plan = [
     [ 8, "release the new series", -> { Flix::Http.post("#{cluster.url('control')}/api/release", {}) } ],
-    [ 14, "kill -9 edge jakarta-1", -> { held = edges.().find { |edge| edge["name"] == "jakarta-1" }["titles"]; cluster.signal("jakarta-1", "KILL") } ],
-    [ 22, "freeze edge medan-1 for 8 s", -> { cluster.signal("medan-1", "STOP") } ],
+    [ 14, "kill -9 edge jakarta-1", -> { held = edges.().find { |edge| edge["name"] == "jakarta-1" }["titles"]; busy.("jakarta-1"); cluster.signal("jakarta-1", "KILL") } ],
+    [ 22, "freeze edge medan-1 for 8 s", -> { busy.("medan-1"); cluster.signal("medan-1", "STOP") } ],
     [ 30, "thaw medan-1", -> { cluster.signal("medan-1", "CONT") } ],
     [ 36, "kill -9 the control plane", lambda {
       mark = { "profile" => "ana", "title" => "t007", "position" => 33.0, "at" => Flix.clock, "device" => "tv" }
