@@ -80,7 +80,7 @@ Food delivery, and another look at ride-hailing and payments: `../gojek`, a sepa
 
 ## Run
 
-Needs Postgres, Redis, Ruby 4.0.6.
+Needs Postgres, Redis, Ruby 4.0.10.
 
 The Rust Discord project has its own [run instructions](discord/README.md#run)
 and Docker Compose dependencies; it does not require Ruby.

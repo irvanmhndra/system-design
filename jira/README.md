@@ -760,7 +760,7 @@ company for each. Row-level security in Postgres would catch the query someone f
 
 ## 11. Run
 
-Needs Postgres, Redis and Ruby 4.0.6. Redis database 7 (tests use 8); set
+Needs Postgres, Redis and Ruby 4.0.10. Redis database 7 (tests use 8); set
 `REDIS_URL` to change it.
 
 ```bash
